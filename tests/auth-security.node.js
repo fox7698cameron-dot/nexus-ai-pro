@@ -68,3 +68,43 @@ test('real credentials, persisted identity, MFA, role isolation, refresh rotatio
   assert.equal((await req('/private', undefined, refreshed.data.token)).status, 401);
   assert.equal((await req('/api/auth/refresh', { refreshToken: refreshed.data.refreshToken })).status, 401);
 });
+
+test('offline recovery is one-time, revokes sessions, re-enrolls MFA and survives restart', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-recovery-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const config = { directory, key: 'cd'.repeat(32), now: () => 1800000000000 };
+  const store = new AuthStore(config);
+  const registration = await store.register({ username: 'recoverme', email: 'recover@example.test', password: 'Long-Example-Password1' });
+  const session = store.verify(registration.token, { method: 'totp', code: totpAt(registration.totp.secret, Math.floor(config.now() / 30000)) });
+  assert.match(session.recoveryKey, /^[a-f0-9]{64}$/);
+  const reloaded = new AuthStore(config);
+  await assert.rejects(reloaded.recover({ username: 'recoverme', recoveryKey: 'a'.repeat(64), password: 'New-Example-Password2' }), { status: 401 });
+  const request = { username: 'recoverme', recoveryKey: session.recoveryKey, password: 'New-Example-Password2' };
+  const results = await Promise.allSettled([reloaded.recover(request), reloaded.recover(request)]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  const recovery = results.find(result => result.status === 'fulfilled').value;
+  assert.notEqual(recovery.totp.secret, registration.totp.secret);
+  assert.throws(() => reloaded.authenticate(session.token), { status: 401 });
+  assert.throws(() => reloaded.refresh(session.refreshToken), { status: 401 });
+  await assert.rejects(reloaded.login({ username: 'recoverme', password: 'Long-Example-Password1' }), { status: 401 });
+  const enrolled = reloaded.verify(recovery.token, { method: 'totp', code: totpAt(recovery.totp.secret, Math.floor(config.now() / 30000)) });
+  assert.notEqual(enrolled.recoveryKey, session.recoveryKey);
+  await assert.rejects(reloaded.recover(request), { status: 401 });
+});
+
+test('encrypted conversation persists across restart, has revision protection and isolates accounts', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-history-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const config = { directory, key: 'f0'.repeat(32) };
+  const store = new AuthStore(config);
+  const a = await store.register({ username: 'historya', email: 'a@example.test', password: 'Long-Example-Password1' });
+  const b = await store.register({ username: 'historyb', email: 'b@example.test', password: 'Long-Example-Password1' });
+  const messages = [{ role: 'user', content: 'confidential message' }];
+  assert.deepEqual(store.saveConversation(a.user.id, { revision: 0, messages }), { revision: 1, messages });
+  assert.throws(() => store.saveConversation(a.user.id, { revision: 0, messages: [] }), { status: 409 });
+  assert.deepEqual(store.getConversation(b.user.id), { revision: 0, messages: [] });
+  assert.ok(!fs.readFileSync(path.join(directory, 'auth.enc'), 'utf8').includes(messages[0].content));
+  const reopened = new AuthStore(config);
+  assert.deepEqual(reopened.getConversation(a.user.id), { revision: 1, messages });
+  assert.deepEqual(reopened.saveConversation(a.user.id, { revision: 1, messages: [] }), { revision: 2, messages: [] });
+});

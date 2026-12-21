@@ -51,7 +51,6 @@ class SecurityModule {
     this.digest = 'sha512';
     this.masterKey = this.deriveMasterKey();
     this.auditLog = [];
-    this.vulnerabilityPatches = new Map();
     this.threatDatabase = new Set();
     this.lastScan = Date.now();
   }
@@ -176,28 +175,6 @@ class SecurityModule {
     return results;
   }
 
-  // Auto-patch vulnerabilities
-  async autoPatch() {
-    const scan = await this.scanVulnerabilities();
-    const patches = [];
-
-    for (const vuln of scan.vulnerabilities) {
-      if (!vuln.patched) {
-        // Apply automatic patches
-        const patch = {
-          vulnerability: vuln.name,
-          patchedAt: Date.now(),
-          method: 'automatic'
-        };
-        this.vulnerabilityPatches.set(vuln.name, patch);
-        patches.push(patch);
-      }
-    }
-
-    this.logAudit('AUTO_PATCH', { patches });
-    return patches;
-  }
-
   // Threat detection
   detectThreat(request) {
     const threats = [];
@@ -247,7 +224,8 @@ class SecurityModule {
       lastScan: this.lastScan,
       auditLogSize: this.auditLog.length,
       threatsBlocked: this.threatDatabase.size,
-      patchesApplied: this.vulnerabilityPatches.size,
+      patchesApplied: 0,
+      dependencyRemediation: 'repository-review',
       status: 'unverified'
     };
   }
@@ -828,7 +806,7 @@ app.post('/api/security/scan', async (req, res) => {
   res.json(results);
 });
 
-app.post('/api/security/patch', requireRole('admin'), (req, res) => res.status(501).json({ error: 'Automatic remediation is not implemented' }));
+app.post('/api/security/patch', requireRole('admin'), (req, res) => res.status(409).json({ error: 'Live servers cannot modify dependencies. Use npm run security:patch in a developer checkout and review the candidate, or review Dependabot pull requests.' }));
 
 app.post('/api/security/rotate-keys', requireRole('admin'), (req, res) => res.status(501).json({ error: 'Online key rotation requires a data migration' }));
 
@@ -1141,7 +1119,7 @@ httpServer.listen(PORT, () => {
 ║              🛡️  NEXUS AI PRO - SECURE SERVER  🛡️              ║
 ║                                                                ║
 ║     🔒 Military-Grade AES-256-GCM Encryption: ACTIVE          ║
-║     🛡️  Auto-Patching: NOT CONFIGURED                                ║
+║     🛡️  Dependency updates: REVIEWED PRs / npm security:patch      ║
 ║     📡 Server running on port ${PORT}                            ║
 ║     🔐 Security Status: UNVERIFIED                                 ║
 ║                                                                ║

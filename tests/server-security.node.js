@@ -44,9 +44,12 @@ test('actual backend enforces session and object ownership, including legacy rou
   assert.equal((await call('/api/security/audit')).status, 401);
   assert.equal((await call('/api/chat', 'POST', {})).status, 401);
   assert.equal((await call('/api/assistant/providers')).status, 401);
+  assert.equal((await call('/api/assistant/history')).status, 401);
   assert.equal((await call('/api/assistant/chat', 'POST', {})).status, 401);
   assert.equal((await call('/api/memory/any')).status, 401);
   const a = await register('alice'), b = await register('bob');
+  assert.equal((await call('/api/assistant/history', 'PUT', { revision: 0, userId: b.user.id, messages: [{role:'user',content:'private'}] }, a.token)).status, 200);
+  assert.deepEqual((await call('/api/assistant/history', 'GET', undefined, b.token)).data.messages, []);
   assert.equal((await call('/api/assistant/providers', 'GET', undefined, a.token)).status, 200);
   assert.equal((await call('/api/assistant/chat', 'POST', { provider: 'not-configured', messages: [{role:'user',content:'hi'}] }, a.token)).status, 503);
   assert.equal((await call('/api/security/scan', 'POST', {}, a.token)).status, 403);

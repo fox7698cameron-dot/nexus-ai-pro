@@ -84,6 +84,8 @@ export class AuthStore {
     const temp = this.file + '.' + generateToken(8);
     try {
       fs.writeFileSync(temp, JSON.stringify({ iv: iv.toString('hex'), tag: cipher.getAuthTag().toString('hex'), data: data.toString('hex') }), { mode: 0o600, flag: 'wx' });
+      const fd = fs.openSync(temp, 'r+');
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(temp, this.file);
     } finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
   }
@@ -141,6 +143,40 @@ export class AuthStore {
     }
     return this.mutate(() => { user.loginFailures = 0; return this.challenge(user); });
   }
+  recoveryKey(user) {
+    const key = generateToken();
+    user.recoveryHash = digest(key);
+    return key;
+  }
+  rotateRecovery(token, code) {
+    const { user } = this.resolve(token, 'access');
+    if (user.mfaBlockedUntil > this.now()) throw new AuthError(429, 'Try again later');
+    const counter = matchingCounter(user.totpSecret, code, this.now(), user.lastCounter);
+    if (counter === null) {
+      this.mutate(() => { user.mfaFailures = (user.mfaFailures || 0) + 1; if (user.mfaFailures >= 5) { user.mfaBlockedUntil = this.now() + 15 * 60_000; user.mfaFailures = 0; } });
+      throw unauthorized();
+    }
+    return this.mutate(() => { user.lastCounter = counter; user.mfaFailures = 0; return { recoveryKey: this.recoveryKey(user) }; });
+  }
+  async recover({ username, recoveryKey, password } = {}) {
+    if (typeof username !== 'string' || username.length > 128 || typeof recoveryKey !== 'string' || !/^[a-f0-9]{64}$/.test(recoveryKey)) throw unauthorized();
+    const pass = validatePasswordStrength(password);
+    if (!pass.valid) throw new AuthError(400, pass.error);
+    const usernameKey = keyFor(username.trim());
+    const keyHash = digest(recoveryKey);
+    const find = () => this.state.users.find(u => keyFor(u.username) === usernameKey && safeCompare(u.recoveryHash, keyHash));
+    if (!find()) throw unauthorized();
+    const salt = generateToken(16);
+    const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
+    return this.mutate(() => {
+      const user = find();
+      if (!user) throw unauthorized();
+      delete user.recoveryHash;
+      Object.assign(user, { salt, passwordHash, totpSecret: generateTOTPSecret(), enrolled: false, lastCounter: -1, loginFailures: 0, mfaFailures: 0, loginBlockedUntil: 0, mfaBlockedUntil: 0 });
+      this.state.tokens = this.state.tokens.filter(t => t.userId !== user.id);
+      return this.challenge(user);
+    });
+  }
   session(user) {
     return { success: true, token: this.issue(user.id, 'access', 15 * 60_000), refreshToken: this.issue(user.id, 'refresh', 7 * 86400_000), user: publicUser(user) };
   }
@@ -161,7 +197,9 @@ export class AuthStore {
       user.lastCounter = counter;
       user.enrolled = true;
       this.state.tokens = this.state.tokens.filter(t => t !== entry);
-      return this.session(user);
+      const session = this.session(user);
+      if (!user.recoveryHash) session.recoveryKey = this.recoveryKey(user);
+      return session;
     });
   }
   refresh(token) {
@@ -173,6 +211,23 @@ export class AuthStore {
     });
   }
   authenticate(token) { return publicUser(this.resolve(token, 'access').user); }
+  getConversation(userId) {
+    const user = this.state.users.find(u => u.id === userId);
+    if (!user) throw unauthorized();
+    return structuredClone(user.conversation || { revision: 0, messages: [] });
+  }
+  saveConversation(userId, { revision, messages } = {}) {
+    if (!Number.isSafeInteger(revision) || revision < 0 || !Array.isArray(messages) || messages.length > 30 ||
+        messages.some(m => !m || !['user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || !m.content.trim() || m.content.length > 12000) ||
+        messages.reduce((n,m) => n + m.content.length, 0) > 48000) throw new AuthError(400, 'Invalid or oversized conversation');
+    return this.mutate(() => {
+      const user = this.state.users.find(u => u.id === userId);
+      if (!user) throw unauthorized();
+      if ((user.conversation?.revision || 0) !== revision) throw new AuthError(409, 'Conversation changed in another session; reload before saving');
+      user.conversation = { revision: revision + 1, messages: messages.map(({ role, content }) => ({ role, content })) };
+      return structuredClone(user.conversation);
+    });
+  }
   logout(token) {
     return this.mutate(() => {
       const { user } = this.resolve(token, 'access');
@@ -202,8 +257,12 @@ export function attachSecureRoutes(app, { store, rateLimiter }) {
   app.post('/api/auth/register', ...limited, endpoint(req => store.register(req.body), 201));
   app.post('/api/auth/login', ...limited, endpoint(req => store.login(req.body)));
   app.post('/api/auth/mfa/verify', ...limited, endpoint(req => store.verify(bearer(req), req.body)));
+  app.post('/api/auth/recover', ...limited, endpoint(req => store.recover(req.body)));
+  app.post('/api/auth/recovery-key', auth, ...limited, endpoint(req => store.rotateRecovery(bearer(req), req.body?.code)));
   app.post('/api/auth/refresh', ...limited, endpoint(req => store.refresh(req.body?.refreshToken)));
   app.post('/api/auth/logout', auth, endpoint(req => { store.logout(bearer(req)); return { success: true }; }));
+  app.get('/api/assistant/history', auth, endpoint(req => store.getConversation(req.user.id)));
+  app.put('/api/assistant/history', auth, endpoint(req => store.saveConversation(req.user.id, req.body)));
   app.get('/api/profile', auth, endpoint(req => ({ success: true, user: req.user })));
   app.get('/api/admin/stats', auth, requireRole('admin'), endpoint(() => ({ success: true, stats: { totalUsers: store.state.users.length, activeSessions: store.state.tokens.filter(t => t.type === 'access' && t.expires > store.now()).length } })));
   for (const route of ['/api/translate', '/api/payment/create-intent']) {

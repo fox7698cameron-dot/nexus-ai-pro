@@ -18,9 +18,10 @@ import Jexl from 'jexl';
 import fs from 'node:fs';
 import path from 'node:path';
 import { configuredProviders, requestAssistant, AssistantError } from './src/api/assistant.js';
-import { AuthStore, attachSecureRoutes, requireAuth, requireRole } from './src/api/secureRoutes.js';
+import { AuthStore, attachSecureRoutes, requireAuth, requireRole, localPasswordOnlyEnabled } from './src/api/secureRoutes.js';
 
 dotenv.config();
+const localPasswordOnly = localPasswordOnlyEnabled();
 
 const authDirectory = process.env.AUTH_DATA_DIR || path.resolve('.nexus-data');
 let authKey = process.env.AUTH_STORE_KEY;
@@ -31,8 +32,8 @@ if (!authKey && process.env.NODE_ENV !== 'production') {
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   authKey = fs.readFileSync(keyFile, 'utf8');
 }
-const authStore = new AuthStore({ directory: authDirectory, key: authKey });
-const allowedOrigins = (process.env.CORS_ORIGIN || '').split(',').map(value => value.trim()).filter(value => value && value !== '*' && value !== 'null');
+const authStore = new AuthStore({ directory: authDirectory, key: authKey, localPasswordOnly });
+const allowedOrigins = (localPasswordOnly ? '' : process.env.CORS_ORIGIN || '').split(',').map(value => value.trim()).filter(value => value && value !== '*' && value !== 'null');
 const app = express();
 const httpServer = createServer(app);
 
@@ -1105,7 +1106,8 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3001;
 
-httpServer.listen(PORT, () => {
+httpServer.listen(PORT, localPasswordOnly ? '127.0.0.1' : undefined, () => {
+  if (localPasswordOnly) console.warn('LOCAL DEVELOPMENT ONLY: password-only sign-in enabled; MFA remains required in production.');
   console.log(`
 ╔════════════════════════════════════════════════════════════════╗
 ║                                                                ║

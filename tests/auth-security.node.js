@@ -108,3 +108,32 @@ test('encrypted conversation persists across restart, has revision protection an
   assert.deepEqual(reopened.getConversation(a.user.id), { revision: 1, messages });
   assert.deepEqual(reopened.saveConversation(a.user.id, { revision: 1, messages: [] }), { revision: 2, messages: [] });
 });
+
+test('local password-only sessions require a real password, cannot become production sessions, and renew exposed enrollment keys', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-local-auth-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const config = { directory, key: 'fe'.repeat(32) };
+  const normal = new AuthStore(config);
+  const credentials = { username:'localtest', email:'local@example.test', password:'Long-Example-Password1' };
+  const initial = await normal.register(credentials);
+  const dev = new AuthStore({ ...config, localPasswordOnly: true });
+  await assert.rejects(dev.login({ ...credentials, password: 'Wrong-Password123' }), { status:401 });
+  const session = await dev.login(credentials);
+  assert.equal(session.requiresMFA, false);
+  assert.equal(session.developmentSession, true);
+  assert.equal(dev.authenticate(session.token).id, initial.user.id);
+  assert.equal(dev.state.users[0].enrolled, false);
+  assert.notEqual(dev.state.users[0].totpSecret, initial.totp.secret);
+  assert.throws(() => dev.verify(initial.token, { method:'totp', code:'123456' }), {status:401});
+  const rotated = dev.refresh(session.refreshToken);
+  assert.equal(rotated.developmentSession, true);
+  const stricter = new AuthStore(config);
+  assert.throws(() => stricter.authenticate(rotated.token), {status:401});
+  assert.throws(() => stricter.refresh(rotated.refreshToken), {status:401});
+  assert.equal((await stricter.login(credentials)).requiresMFA, true);
+  const { localPasswordOnlyEnabled } = await import('../src/api/secureRoutes.js');
+  assert.equal(localPasswordOnlyEnabled({ NODE_ENV:'development', NEXUS_DEV_SKIP_MFA:'1' }), true);
+  assert.equal(localPasswordOnlyEnabled({ NODE_ENV:'production' }), false);
+  assert.throws(() => localPasswordOnlyEnabled({ NODE_ENV:'production', NEXUS_DEV_SKIP_MFA:'1' }));
+  assert.throws(() => localPasswordOnlyEnabled({ NEXUS_DEV_SKIP_MFA:'1' }));
+});

@@ -32,7 +32,8 @@ export default function AuthSystem({ onAuthSuccess }) {
         const result = await request(recover ? '/api/auth/recover' : register ? '/api/auth/register' : '/api/auth/login', recover ? { username, recoveryKey: recoveryKey.trim().toLowerCase(), password } : { username, email, password });
         setRecoveryKey('');
         setPassword('');
-        setChallenge(result);
+        if (result.requiresMFA === false && result.developmentSession === true && result.token && result.refreshToken) onAuthSuccess(result);
+        else setChallenge(result);
       }
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }

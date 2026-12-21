@@ -61,8 +61,15 @@ class AuthError extends Error {
 const unauthorized = () => new AuthError(401, 'Invalid or expired credentials');
 const keyFor = name => name.normalize('NFKC').toLowerCase();
 
+export function localPasswordOnlyEnabled(env = process.env) {
+  if (env.NEXUS_DEV_SKIP_MFA !== '1') return false;
+  if (env.NODE_ENV !== 'development') throw new Error('NEXUS_DEV_SKIP_MFA requires NODE_ENV=development. Never enable it in production.');
+  return true;
+}
+
 export class AuthStore {
-  constructor({ directory, key, now = Date.now }) {
+  constructor({ directory, key, now = Date.now, localPasswordOnly = false }) {
+    this.localPasswordOnly = localPasswordOnly === true;
     if (!/^[a-f0-9]{64}$/i.test(key || '')) throw new Error('AUTH_STORE_KEY must be 32 bytes encoded as hex');
     this.key = Buffer.from(key, 'hex');
     this.dir = directory;
@@ -117,8 +124,17 @@ export class AuthStore {
       if (this.state.users.some(u => keyFor(u.username) === keyFor(name.username) || keyFor(u.email) === keyFor(email))) throw new AuthError(409, 'Account already exists');
       const user = { id: generateToken(16), username: name.username, email, role: 'user', salt, passwordHash, totpSecret: generateTOTPSecret(), enrolled: false, lastCounter: -1 };
       this.state.users.push(user);
-      return this.challenge(user);
+      return this.signIn(user);
     });
+  }
+  signIn(user) {
+    if (!this.localPasswordOnly) return this.challenge(user);
+    // Invalidate outstanding enrollment challenges and discard any previously exposed, unenrolled setup key.
+    if (!user.enrolled) {
+      user.totpSecret = generateTOTPSecret();
+      this.state.tokens = this.state.tokens.filter(t => !(t.userId === user.id && t.type === 'challenge'));
+    }
+    return this.session(user, true);
   }
   challenge(user) {
     const token = this.issue(user.id, 'challenge', 5 * 60_000);
@@ -141,7 +157,7 @@ export class AuthStore {
       });
       throw unauthorized();
     }
-    return this.mutate(() => { user.loginFailures = 0; return this.challenge(user); });
+    return this.mutate(() => { user.loginFailures = 0; return this.signIn(user); });
   }
   recoveryKey(user) {
     const key = generateToken();
@@ -177,8 +193,14 @@ export class AuthStore {
       return this.challenge(user);
     });
   }
-  session(user) {
-    return { success: true, token: this.issue(user.id, 'access', 15 * 60_000), refreshToken: this.issue(user.id, 'refresh', 7 * 86400_000), user: publicUser(user) };
+  session(user, development = false) {
+    if (development && !this.localPasswordOnly) throw unauthorized();
+    const prefix = development ? 'development-' : '';
+    return { success: true, token: this.issue(user.id, prefix + 'access', 15 * 60_000), refreshToken: this.issue(user.id, prefix + 'refresh', 7 * 86400_000), user: publicUser(user), ...(development ? { requiresMFA: false, developmentSession: true } : {}) };
+  }
+  resolveSession(token, type) {
+    try { return this.resolve(token, type); }
+    catch (error) { if (!this.localPasswordOnly) throw error; return this.resolve(token, 'development-' + type); }
   }
   verify(token, { method, code } = {}) {
     if (method !== 'totp') throw new AuthError(400, 'Only authenticator-app MFA is currently supported');
@@ -204,13 +226,14 @@ export class AuthStore {
   }
   refresh(token) {
     return this.mutate(() => {
-      const { entry, user } = this.resolve(token, 'refresh');
-      // Revoke preceding access tokens and rotate the refresh token.
-      this.state.tokens = this.state.tokens.filter(t => t !== entry && !(t.userId === user.id && t.type === 'access'));
-      return this.session(user);
+      const { entry, user } = this.resolveSession(token, 'refresh');
+      const development = entry.type === 'development-refresh';
+      const accessType = development ? 'development-access' : 'access';
+      this.state.tokens = this.state.tokens.filter(t => t !== entry && !(t.userId === user.id && t.type === accessType));
+      return this.session(user, development);
     });
   }
-  authenticate(token) { return publicUser(this.resolve(token, 'access').user); }
+  authenticate(token) { return publicUser(this.resolveSession(token, 'access').user); }
   getConversation(userId) {
     const user = this.state.users.find(u => u.id === userId);
     if (!user) throw unauthorized();
@@ -230,7 +253,7 @@ export class AuthStore {
   }
   logout(token) {
     return this.mutate(() => {
-      const { user } = this.resolve(token, 'access');
+      const { user } = this.resolveSession(token, 'access');
       this.state.tokens = this.state.tokens.filter(t => t.userId !== user.id);
     });
   }

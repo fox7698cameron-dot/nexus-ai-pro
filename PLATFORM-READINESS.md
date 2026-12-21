@@ -44,3 +44,6 @@ Root web and separate desktop package audits both returned zero known findings a
 
 ### Dependency maintenance
 Run `npm run security:scan` to audit both lockfiles. Run `npm run security:patch` to generate compatible candidate lockfiles in an isolated temporary directory (no force option, no lifecycle scripts, no live dependency changes). If the audit is unavailable or advisories remain, the command fails closed. Review candidates and run installation, tests and production builds before merging. Dependabot configuration requests daily npm updates for root and desktop plus weekly Actions updates; GitHub must have Dependabot enabled. Scheduled CI also audits both lockfiles. Live servers intentionally cannot mutate their executable dependencies through HTTP. No comprehensive security certification is claimed.
+
+### Local password-only testing
+For local development only, set `NODE_ENV=development` and `NEXUS_DEV_SKIP_MFA=1` before starting the server. This binds the API to 127.0.0.1 and disables configured cross-origin access. Use your existing username and password; dev-only sessions are separately typed and rejected when the option is off. Recovery and production MFA are unchanged. Unset the option before any deployment; do not tunnel or expose the development server.

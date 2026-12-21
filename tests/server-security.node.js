@@ -16,7 +16,7 @@ test('actual backend enforces session and object ownership, including legacy rou
   await new Promise(resolve => listener.close(resolve));
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.resolve(import.meta.dirname, '..'),
-    env: { ...process.env, NODE_ENV: 'test', PORT: String(port), AUTH_DATA_DIR: directory, AUTH_STORE_KEY: 'cd'.repeat(32) },
+    env: { ...process.env, NODE_ENV: 'test', NEXUS_DEV_SKIP_MFA: '0', PORT: String(port), AUTH_DATA_DIR: directory, AUTH_STORE_KEY: 'cd'.repeat(32) },
     stdio: 'ignore'
   });
   t.after(async () => {

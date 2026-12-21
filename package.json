@@ -23,8 +23,8 @@
     "security:scan": "node -e \"import('./server.js').then(m => m.security?.scanVulnerabilities())\"",
     "security:patch": "node -e \"import('./server.js').then(m => m.security?.autoPatch())\"",
     "lint": "eslint . --ext .js,.jsx",
-    "test": "vitest",
-    "test:security": "vitest run --grep security",
+    "test": "vitest run && node --test tests/*.node.js",
+    "test:security": "node --test tests/*.node.js",
     "docker:build": "docker build -t nexus-ai-pro .",
     "docker:run": "docker run -p 3001:3001 --env-file .env nexus-ai-pro",
     "docker:compose": "docker-compose up -d",
@@ -45,7 +45,8 @@
     "android:dev": "cd android && ./gradlew assembleDebug",
     "android:build": "cd android && ./gradlew assembleRelease",
     "pwa:build": "vite build --mode pwa",
-    "copyright:add": "node scripts/add-copyright.js"
+    "copyright:add": "node scripts/add-copyright.js",
+    "test:auth": "node --test tests/*.node.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
@@ -79,8 +80,7 @@
     "react-dom": "^18.3.1",
     "socket.io": "^4.8.1",
     "uuid": "^11.0.4",
-    "winston": "^3.17.0",
-    "zod": "^3.24.1"
+    "winston": "^3.17.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.0",
@@ -95,13 +95,15 @@
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "vite": "^6.0.0",
-    "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^4.0.16",
-    "workbox-window": "^7.3.0"
+    "vitest": "^4.0.16"
   },
   "overrides": {
-    "esbuild": "^0.24.2",
-    "rollup": "^4.29.1"
+    "esbuild": "^0.25.0",
+    "rollup": "^4.29.1",
+    "tar": "^8.0.2",
+    "rimraf": {
+      "glob": "^14.0.6"
+    }
   },
   "capacitor": {
     "appId": "com.cameronfox.nexusaipro",
@@ -117,7 +119,7 @@
     }
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.13.0"
   },
   "keywords": [
     "ai",

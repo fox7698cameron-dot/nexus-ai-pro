@@ -13,3 +13,7 @@ build/
 *.key
 *.p12
 *.pfx
+
+.nexus-data/
+.env.*
+!.env.example

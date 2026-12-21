@@ -18,7 +18,7 @@ on:
     - cron: '0 0 * * *'
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '24'
   DOCKER_IMAGE: nexus-ai-pro
 
 jobs:
@@ -42,12 +42,11 @@ jobs:
         run: npm ci
 
       - name: Run npm audit
-        run: npm audit --audit-level=high
-        continue-on-error: true
+        run: npm audit --audit-level=low
 
       - name: Run security scan
         run: |
-          npm run security:scan || true
+          npm run test:security
         env:
           NODE_ENV: test
 
@@ -82,7 +81,7 @@ jobs:
         run: npm run lint || true
 
       - name: Run tests
-        run: npm test || true
+        run: npm test
         env:
           NODE_ENV: test
 

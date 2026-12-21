@@ -4,8 +4,9 @@
    Created: 2026-10-29
 */
 import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { detectBrowserLocale, createI18n } from '../i18n/index.js';
+import { detectBrowserLocale, createI18n, SUPPORTED_LOCALES } from '../i18n/index.js';
 
+const LegacyWorkspace = lazy(() => import('../../app.jsx'));
 const AnalyticsDashboard = lazy(() => import('./AnalyticsDashboard.jsx'));
 const SecurityDashboardV2 = lazy(() => import('./SecurityDashboardV2.jsx'));
 const GameDevDashboard = lazy(() => import('./GameDevDashboard.jsx'));
@@ -15,6 +16,7 @@ const RoleDashboards = lazy(() => import('./RoleDashboards.jsx'));
 
 const ROUTES = {
   auth: { label: 'Sign In', icon: '🔐', public: true },
+  workspace: { label: 'AI Workspace', icon: '💬', minRole: 'user' },
   dashboard: { label: 'Dashboard', icon: '🏠', minRole: 'user' },
   analytics: { label: 'Analytics', icon: '📊', minRole: 'user' },
   security: { label: 'Security', icon: '🛡️', minRole: 'dev' },
@@ -65,47 +67,55 @@ const MainApp = () => {
   const [user, setUser] = useState(null);
   const [currentRoute, setCurrentRoute] = useState('auth');
   const [locale, setLocale] = useState(detectBrowserLocale());
-  const [i18n] = useState(() => createI18n(locale));
+  const i18n = createI18n(locale);
+  const [session, setSession] = useState(null);
   const [platform] = useState(detectPlatform());
   const [os] = useState(detectOS());
   const [sidebarOpen, setSidebarOpen] = useState(window.innerWidth > 768);
+  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
 
   useEffect(() => {
-    // Restore session
-    try {
-      const saved = sessionStorage.getItem('nexus:user');
-      if (saved) {
-        const u = JSON.parse(saved);
-        setUser(u);
-        setCurrentRoute('dashboard');
-      }
-    } catch { /* ignore */ }
-  }, []);
-
-  useEffect(() => {
-    const handleResize = () => setSidebarOpen(window.innerWidth > 768);
+    const handleResize = () => { setViewportWidth(window.innerWidth); setSidebarOpen(window.innerWidth > 768); };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const handleAuthSuccess = (u) => {
-    setUser(u);
-    try { sessionStorage.setItem('nexus:user', JSON.stringify(u)); } catch { /* ignore */ }
+  const handleAuthSuccess = (result) => {
+    setSession(result);
+    setUser(result.user);
     setCurrentRoute('dashboard');
   };
-
-  const handleLogout = () => {
-    setUser(null);
-    try { sessionStorage.removeItem('nexus:user'); } catch { /* ignore */ }
-    setCurrentRoute('auth');
+  const handleLogout = async () => {
+    try {
+      const response = await fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + session.token } });
+      if (!response.ok) console.error('Server session revocation failed');
+    } finally { setSession(null); setUser(null); setCurrentRoute('auth'); }
   };
+  useEffect(() => {
+    if (!session) return;
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch('/api/auth/refresh', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: session.refreshToken })
+        });
+        if (!response.ok) throw new Error('Session expired');
+        const result = await response.json();
+        setSession(result); setUser(result.user);
+        setCurrentRoute(route => canAccess(result.user, ROUTES[route]?.minRole) ? route : 'dashboard');
+      } catch { setSession(null); setUser(null); setCurrentRoute('auth'); }
+    }, 13 * 60 * 1000);
+    return () => clearTimeout(timer);
+  }, [session]);
 
   const navTo = (route) => {
     if (!ROUTES[route].public && !canAccess(user, ROUTES[route].minRole)) return;
     setCurrentRoute(route);
   };
 
-  const isMobile = platform === 'ios' || platform === 'android' || platform === 'mobile' || window.innerWidth < 768;
+  const isMobile = platform === 'ios' || platform === 'android' || platform === 'mobile' || viewportWidth <= 768;
+
+  useEffect(() => { document.documentElement.lang = locale; document.documentElement.dir = i18n.dir; }, [locale, i18n.dir]);
 
   if (currentRoute === 'auth' || !user) {
     return (
@@ -210,8 +220,8 @@ const MainApp = () => {
                 color: 'rgba(255,255,255,0.5)', fontSize: 11
               }}
             >
-              {Object.entries({ 'en-US': '🇺🇸 English', 'es-ES': '🇪🇸 Español', 'fr-FR': '🇫🇷 Français', 'de-DE': '🇩🇪 Deutsch', 'ja-JP': '🇯🇵 日本語', 'zh-CN': '🇨🇳 中文' }).map(([k, v]) => (
-                <option key={k} value={k}>{v}</option>
+              {Object.entries(SUPPORTED_LOCALES).map(([k, v]) => (
+                <option key={k} value={k}>{v.flag} {v.name}</option>
               ))}
             </select>
           </div>
@@ -258,11 +268,12 @@ const MainApp = () => {
       {/* Main content */}
       <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
         <Suspense fallback={<LoadingSpinner />}>
-          {currentRoute === 'dashboard' && <RoleDashboards user={user} />}
-          {currentRoute === 'analytics' && <AnalyticsDashboard />}
-          {currentRoute === 'security' && <SecurityDashboardV2 />}
-          {currentRoute === 'gamedev' && <GameDevDashboard />}
-          {currentRoute === 'payment' && <PaymentSystem onSuccess={(order) => console.log('Order:', order)} />}
+          {currentRoute === 'workspace' && <><p role="status">Legacy workspace — some AI and automation outputs are simulated.</p><LegacyWorkspace /></>}
+          {currentRoute === 'dashboard' && <><p role="status">Dashboard statistics are examples, not real account metrics.</p><RoleDashboards user={user} /></>}
+          {currentRoute === 'analytics' && <><p role="status">Demo metrics only — live provider connections are not configured.</p><AnalyticsDashboard /></>}
+          {currentRoute === 'security' && <><p role="status">Demo scanner — not a vulnerability assessment. Do not use for security decisions.</p><SecurityDashboardV2 /></>}
+          {currentRoute === 'gamedev' && <><p role="status">Sample project data — live engine integrations are not configured.</p><GameDevDashboard /></>}
+          {currentRoute === 'payment' && <PaymentSystem />}
         </Suspense>
       </div>
     </div>

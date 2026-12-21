@@ -17,3 +17,6 @@ build/
 .nexus-data/
 .env.*
 !.env.example
+
+/desktop/connection.json
+/desktop/dist-electron/

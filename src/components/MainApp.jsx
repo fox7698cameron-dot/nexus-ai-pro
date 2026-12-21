@@ -4,8 +4,10 @@
    Created: 2026-10-29
 */
 import React, { useState, useEffect, Suspense, lazy } from 'react';
+import { apiRequest } from '../client/api.js';
 import { detectBrowserLocale, createI18n, SUPPORTED_LOCALES } from '../i18n/index.js';
 
+const LiveChat = lazy(() => import('./LiveChat.jsx'));
 const LegacyWorkspace = lazy(() => import('../../app.jsx'));
 const AnalyticsDashboard = lazy(() => import('./AnalyticsDashboard.jsx'));
 const SecurityDashboardV2 = lazy(() => import('./SecurityDashboardV2.jsx'));
@@ -17,6 +19,7 @@ const RoleDashboards = lazy(() => import('./RoleDashboards.jsx'));
 const ROUTES = {
   auth: { label: 'Sign In', icon: '🔐', public: true },
   workspace: { label: 'AI Workspace', icon: '💬', minRole: 'user' },
+  legacy: { label: 'Demo Tools', icon: '🧰', minRole: 'user' },
   dashboard: { label: 'Dashboard', icon: '🏠', minRole: 'user' },
   analytics: { label: 'Analytics', icon: '📊', minRole: 'user' },
   security: { label: 'Security', icon: '🛡️', minRole: 'dev' },
@@ -87,25 +90,23 @@ const MainApp = () => {
   };
   const handleLogout = async () => {
     try {
-      const response = await fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + session.token } });
-      if (!response.ok) console.error('Server session revocation failed');
-    } finally { setSession(null); setUser(null); setCurrentRoute('auth'); }
+      await apiRequest('/api/auth/logout', { method: 'POST', token: session.token });
+    } catch { console.error('Server session revocation failed'); } finally { setSession(null); setUser(null); setCurrentRoute('auth'); }
   };
   useEffect(() => {
     if (!session) return;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch('/api/auth/refresh', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken: session.refreshToken })
+        const result = await apiRequest('/api/auth/refresh', {
+          method: 'POST', body: { refreshToken: session.refreshToken }, signal: controller.signal
         });
-        if (!response.ok) throw new Error('Session expired');
-        const result = await response.json();
+        if (controller.signal.aborted) return;
         setSession(result); setUser(result.user);
         setCurrentRoute(route => canAccess(result.user, ROUTES[route]?.minRole) ? route : 'dashboard');
-      } catch { setSession(null); setUser(null); setCurrentRoute('auth'); }
+      } catch { if (!controller.signal.aborted) { setSession(null); setUser(null); setCurrentRoute('auth'); } }
     }, 13 * 60 * 1000);
-    return () => clearTimeout(timer);
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [session]);
 
   const navTo = (route) => {
@@ -128,7 +129,8 @@ const MainApp = () => {
   return (
     <div style={{
       display: 'flex',
-      minHeight: '100vh',
+      height: '100dvh',
+      overflow: 'hidden',
       background: 'linear-gradient(135deg, #0f0f1a, #1a1a2e)',
       fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
       direction: i18n.dir
@@ -136,7 +138,7 @@ const MainApp = () => {
       {/* Sidebar navigation */}
       {(sidebarOpen || !isMobile) && (
         <div style={{
-          width: isMobile ? '100vw' : 220,
+          width: isMobile ? '100%' : 220,
           background: 'rgba(0,0,0,0.4)',
           borderRight: '1px solid rgba(255,255,255,0.06)',
           padding: '16px 12px',
@@ -145,7 +147,7 @@ const MainApp = () => {
           gap: 4,
           position: isMobile ? 'fixed' : 'relative',
           zIndex: isMobile ? 100 : 'auto',
-          height: '100vh',
+          height: '100dvh',
           overflowY: 'auto',
           flexShrink: 0
         }}>
@@ -266,9 +268,10 @@ const MainApp = () => {
       )}
 
       {/* Main content */}
-      <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
+      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden' }}>
         <Suspense fallback={<LoadingSpinner />}>
-          {currentRoute === 'workspace' && <><p role="status">Legacy workspace — some AI and automation outputs are simulated.</p><LegacyWorkspace /></>}
+          {currentRoute === 'workspace' && <LiveChat token={session.token} />}
+          {currentRoute === 'legacy' && <><p role="status">Legacy workspace — some AI and automation outputs are simulated.</p><LegacyWorkspace /></>}
           {currentRoute === 'dashboard' && <><p role="status">Dashboard statistics are examples, not real account metrics.</p><RoleDashboards user={user} /></>}
           {currentRoute === 'analytics' && <><p role="status">Demo metrics only — live provider connections are not configured.</p><AnalyticsDashboard /></>}
           {currentRoute === 'security' && <><p role="status">Demo scanner — not a vulnerability assessment. Do not use for security decisions.</p><SecurityDashboardV2 /></>}

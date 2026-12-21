@@ -17,6 +17,7 @@ import { v4 as uuidv4 } from 'uuid';
 import Jexl from 'jexl';
 import fs from 'node:fs';
 import path from 'node:path';
+import { configuredProviders, requestAssistant, AssistantError } from './src/api/assistant.js';
 import { AuthStore, attachSecureRoutes, requireAuth, requireRole } from './src/api/secureRoutes.js';
 
 dotenv.config();
@@ -31,6 +32,7 @@ if (!authKey && process.env.NODE_ENV !== 'production') {
   authKey = fs.readFileSync(keyFile, 'utf8');
 }
 const authStore = new AuthStore({ directory: authDirectory, key: authKey });
+const allowedOrigins = (process.env.CORS_ORIGIN || '').split(',').map(value => value.trim()).filter(value => value && value !== '*' && value !== 'null');
 const app = express();
 const httpServer = createServer(app);
 
@@ -265,7 +267,7 @@ const security = new SecurityModule();
 // ================================================
 const io = new Server(httpServer, {
   cors: {
-    origin: process.env.CORS_ORIGIN || false,
+    origin: allowedOrigins.length ? allowedOrigins : false,
     methods: ['GET', 'POST']
   },
   pingTimeout: 60000
@@ -316,7 +318,7 @@ const authLimiter = rateLimit({
 
 // CORS
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || false,
+  origin: allowedOrigins.length ? allowedOrigins : false,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID']
@@ -422,13 +424,13 @@ class AIModelManager {
 
   // Google Gemini
   async callGemini(messages, options = {}) {
-
-
+    const model = process.env.GOOGLE_CHAT_MODEL;
+    if (!model || !process.env.GOOGLE_API_KEY) throw new Error('Google provider not configured');
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GOOGLE_API_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GOOGLE_API_KEY },
         body: JSON.stringify({
           contents: messages.map(m => ({
             role: m.role === 'assistant' ? 'model' : 'user',
@@ -809,6 +811,11 @@ app.get('/api/health', (req, res) => {
 // All non-public API routes require a server-verified MFA session.
 attachSecureRoutes(app, { store: authStore, rateLimiter: authLimiter });
 app.use('/api', requireAuth(authStore));
+app.get('/api/assistant/providers', (_req, res) => res.json({ providers: configuredProviders() }));
+app.post('/api/assistant/chat', async (req, res) => {
+  try { res.json(await requestAssistant(req.body)); }
+  catch (error) { res.status(error instanceof AssistantError ? error.status : 502).json({ error: error instanceof AssistantError ? error.message : 'AI provider request failed' }); }
+});
 app.use('/api/security', requireRole('admin', 'dev'));
 app.use('/api/workflows', requireRole('admin', 'dev'));
 // Security endpoints

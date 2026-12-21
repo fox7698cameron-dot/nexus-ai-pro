@@ -16,7 +16,7 @@
     "dev:server": "nodemon server.js",
     "build": "vite build",
     "build:web": "vite build",
-    "build:desktop": "cd desktop && npm run build:all",
+    "build:desktop": "npm --prefix desktop run build",
     "build:mobile": "npm run build && npm run cap:sync",
     "start": "node server.js",
     "preview": "vite preview",
@@ -40,29 +40,30 @@
     "cap:run:android": "cap run android",
     "cap:build:ios": "npm run build && cap sync ios && cap open ios",
     "cap:build:android": "npm run build && cap sync android && cap open android",
-    "ios:dev": "cd \"nexus ai pro\" && xcodebuild -workspace \"nexus ai pro.xcworkspace\" -scheme \"nexus ai pro\" -configuration Debug",
-    "ios:build": "cd \"nexus ai pro\" && xcodebuild -workspace \"nexus ai pro.xcworkspace\" -scheme \"nexus ai pro\" -configuration Release archive",
-    "android:dev": "cd android && ./gradlew assembleDebug",
-    "android:build": "cd android && ./gradlew assembleRelease",
+    "ios:dev": "xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO",
+    "ios:build": "xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release archive",
+    "android:dev": "node scripts/gradle.js assembleDebug",
+    "android:build": "node scripts/gradle.js assembleRelease",
     "pwa:build": "vite build --mode pwa",
     "copyright:add": "node scripts/add-copyright.js",
-    "test:auth": "node --test tests/*.node.js"
+    "test:auth": "node --test tests/*.node.js",
+    "desktop:dev": "npm --prefix desktop run dev"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
-    "@capacitor/android": "^6.2.0",
-    "@capacitor/app": "^6.0.1",
-    "@capacitor/camera": "^6.1.0",
-    "@capacitor/core": "^6.2.0",
-    "@capacitor/filesystem": "^6.0.2",
-    "@capacitor/haptics": "^6.0.1",
-    "@capacitor/ios": "^6.2.0",
-    "@capacitor/keyboard": "^6.0.2",
-    "@capacitor/local-notifications": "^6.1.0",
-    "@capacitor/push-notifications": "^6.0.2",
-    "@capacitor/share": "^6.0.2",
-    "@capacitor/splash-screen": "^6.0.2",
-    "@capacitor/status-bar": "^6.0.1",
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/app": "^8.0.0",
+    "@capacitor/camera": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/filesystem": "^8.0.0",
+    "@capacitor/haptics": "^8.0.0",
+    "@capacitor/ios": "^8.0.0",
+    "@capacitor/keyboard": "^8.0.0",
+    "@capacitor/local-notifications": "^8.0.0",
+    "@capacitor/push-notifications": "^8.0.0",
+    "@capacitor/share": "^8.0.0",
+    "@capacitor/splash-screen": "^8.0.0",
+    "@capacitor/status-bar": "^8.0.0",
     "bcryptjs": "^2.4.3",
     "compression": "^1.7.5",
     "cors": "^2.8.5",
@@ -103,19 +104,6 @@
     "tar": "^8.0.2",
     "rimraf": {
       "glob": "^14.0.6"
-    }
-  },
-  "capacitor": {
-    "appId": "com.cameronfox.nexusaipro",
-    "appName": "Nexus AI Pro",
-    "webDir": "dist",
-    "plugins": {
-      "SplashScreen": {
-        "launchShowDuration": 0
-      },
-      "BiometricAuth": {
-        "allowDeviceCredential": true
-      }
     }
   },
   "engines": {

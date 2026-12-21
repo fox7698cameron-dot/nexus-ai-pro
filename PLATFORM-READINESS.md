@@ -1,0 +1,43 @@
+# Cross-platform readiness — Nexus AI Pro
+
+This branch is a web MVP with native scaffolds; not an app-store or signed desktop release.
+
+## Web development (macOS, Linux, Windows)
+Install Node 24 LTS. From the project root:
+```
+npm ci
+npm test
+npm run dev
+```
+Navigate to http://127.0.0.1:5173. Vite proxies /api to the Express backend at http://127.0.0.1:3001. Alternatively, run npm run build then npm start and open http://127.0.0.1:3001. Local auth storage is created on first startup. Use a trusted browser; register an account and enroll an authenticator app.
+
+Vite options: --port when running dev:client, NEXUS_DEV_API_TARGET (development proxy target), VITE_API_ORIGIN (public HTTPS origin for separately hosted clients). Never put provider keys in VITE variables. Production backend requires AUTH_STORE_KEY and persistent AUTH_DATA_DIR, plus HTTPS reverse proxy and operator-configured allowed origins.
+
+The AI workspace has a server-authenticated text chat. Configure OPENAI_API_KEY (optionally OPENAI_CHAT_MODEL), ANTHROPIC_API_KEY with ANTHROPIC_CHAT_MODEL, or GOOGLE_API_KEY with GOOGLE_CHAT_MODEL on the backend. Provider calls send text to the provider; not end-to-end encrypted. The legacy mock tools remain explicitly demarcated. Live provider execution needs credentials and was not tested against a real account. No payment or actual security scan success is simulated by backend APIs.
+
+## iOS and Android
+Capacitor 8, root configuration, verified native project generation and asset/plugin sync in Linux. Generated projects are not committed. Compile/install on a platform runner:
+- Set VITE_API_ORIGIN to a trusted HTTPS backend origin before npm run build. Configure backend CORS_ORIGIN to include capacitor://localhost and https://localhost exactly (and the actual HTTPS web frontend if separately hosted).
+- Run npm run cap:add:android once, then npm run cap:sync:android and npm run android:dev with JDK 21 and Android SDK 36. Windows uses gradlew.bat automatically.
+- On macOS with current Xcode, run npm run cap:add:ios once, then npm run cap:sync:ios and npm run ios:dev or npm run cap:open:ios.
+- Native builds, signing, physical-device tests, native plugins and store compliance still require acceptance. The existing gitlinks named "nexus ai pro" and "nexus-ai-pro" have no checked-in .gitmodules and are not used by the new build path.
+
+## Desktop
+The default Electron shell is now a restricted hosted-web client. Its renderer has no OS IPC bridge, node integration or arbitrary external links; prior experimental platform adapters remain source-only and are not active. This avoids exposing OS credentials to remote web content. Start a local Vite+Express development session, then in a separate terminal run:
+```
+npm --prefix desktop ci
+npm run desktop:dev
+```
+For packaging, set NEXUS_DESKTOP_URL to the trusted HTTPS app URL, then run npm --prefix desktop run build:mac (Mac), build:win (Windows), or build:linux (Linux). Electron Packager creates runnable platform bundles rather than installers; no auto-publish. Production hosting must serve both the web frontend and /api or have a properly configured split deployment. Signing/notarization and actual installer launches are unverified.
+
+## Verification and release gate
+- Linux root npm ci (scripts disabled), npm test (10 existing plus 4 node integration suites) and Vite production build passed.
+- Root npm audit: no known vulnerabilities after Capacitor upgrade (point-in-time).
+- Generated Android and iOS projects and ran both cap sync commands successfully in a temporary workspace.
+- Chromium executable is missing in this runner; browser viewport acceptance not completed.
+- Native SDK/compiler/device/installer acceptance and current CI checks remain necessary.
+- Desktop audit is separate from root audit. Switched the older installer builder to Electron Packager to remove its vulnerable dependency chain. Run npm --prefix desktop audit before packaging.
+- Main branch push triggers automatic deployments. Do not merge simply to obtain a deployment: validate staging, real providers, durable app storage, account recovery, billing, and security checks first.
+
+### Follow-up audit and CI
+Root web and separate desktop package audits both returned zero known findings after the dependency changes. The desktop package was installed with lifecycle scripts disabled and the packager module loaded successfully; actual Electron binary acquisition/packaging and launch still need acceptance. CI now has desktop package jobs on three host OSes, web/API tests on three OSes, and generated Capacitor Android and iOS compile jobs. CI passing is not a physical device test.

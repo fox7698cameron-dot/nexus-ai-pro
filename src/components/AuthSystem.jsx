@@ -1,14 +1,8 @@
 import React, { useState } from 'react';
 
-async function request(url, body, token) {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-    body: JSON.stringify(body)
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Authentication failed');
-  return result;
+import { apiRequest } from '../client/api.js';
+function request(url, body, token) {
+  return apiRequest(url, { method: 'POST', body, token });
 }
 
 export default function AuthSystem({ onAuthSuccess }) {
@@ -41,7 +35,7 @@ export default function AuthSystem({ onAuthSuccess }) {
 
   const input = { display: 'block', width: '100%', padding: 12, boxSizing: 'border-box', borderRadius: 8, border: '1px solid #555', background: '#181827', color: 'white', marginBottom: 16 };
   return (
-    <main style={{ minHeight: '100vh', background: '#0f0f1a', color: '#fff', display: 'grid', placeItems: 'center', fontFamily: 'system-ui', padding: 20 }}>
+    <main style={{ height: '100dvh', overflowY: 'auto', background: '#0f0f1a', color: '#fff', display: 'grid', alignItems: 'safe center', justifyItems: 'center', fontFamily: 'system-ui', padding: 20 }}>
       <form onSubmit={submit} style={{ width: '100%', maxWidth: 420, padding: 24, background: '#232336', borderRadius: 16 }}>
         <h1>Nexus AI Pro</h1>
         <h2>{challenge ? 'Authenticator verification' : register ? 'Create account' : 'Sign in'}</h2>

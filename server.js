@@ -15,9 +15,25 @@ import multer from 'multer';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import Jexl from 'jexl';
+import fs from 'node:fs';
+import path from 'node:path';
+import { configuredProviders, requestAssistant, AssistantError } from './src/api/assistant.js';
+import { AuthStore, attachSecureRoutes, requireAuth, requireRole, localPasswordOnlyEnabled } from './src/api/secureRoutes.js';
 
 dotenv.config();
+const localPasswordOnly = localPasswordOnlyEnabled();
 
+const authDirectory = process.env.AUTH_DATA_DIR || path.resolve('.nexus-data');
+let authKey = process.env.AUTH_STORE_KEY;
+if (!authKey && process.env.NODE_ENV !== 'production') {
+  fs.mkdirSync(authDirectory, { recursive: true, mode: 0o700 });
+  const keyFile = path.join(authDirectory, 'dev.key');
+  try { fs.writeFileSync(keyFile, crypto.randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  authKey = fs.readFileSync(keyFile, 'utf8');
+}
+const authStore = new AuthStore({ directory: authDirectory, key: authKey, localPasswordOnly });
+const allowedOrigins = (localPasswordOnly ? '' : process.env.CORS_ORIGIN || '').split(',').map(value => value.trim()).filter(value => value && value !== '*' && value !== 'null');
 const app = express();
 const httpServer = createServer(app);
 
@@ -36,7 +52,6 @@ class SecurityModule {
     this.digest = 'sha512';
     this.masterKey = this.deriveMasterKey();
     this.auditLog = [];
-    this.vulnerabilityPatches = new Map();
     this.threatDatabase = new Set();
     this.lastScan = Date.now();
   }
@@ -147,58 +162,18 @@ class SecurityModule {
     const results = {
       timestamp: Date.now(),
       vulnerabilities: [],
-      status: 'secure'
+      status: 'unverified'
     };
 
-    // Check for common vulnerabilities
-    const checks = [
-      { name: 'SQL Injection', check: () => true, patched: true },
-      { name: 'XSS', check: () => true, patched: true },
-      { name: 'CSRF', check: () => true, patched: true },
-      { name: 'Path Traversal', check: () => true, patched: true },
-      { name: 'Rate Limiting', check: () => true, patched: true },
-      { name: 'Input Validation', check: () => true, patched: true },
-      { name: 'Encryption', check: () => !!this.masterKey, patched: true },
-      { name: 'Session Security', check: () => true, patched: true }
+    results.status = 'partial';
+    results.checks = [
+      { name: 'Encryption key initialized', status: this.masterKey.length === 32 ? 'pass' : 'fail' },
+      { name: 'Vulnerability assessment', status: 'not_run' }
     ];
-
-    for (const check of checks) {
-      if (!check.check()) {
-        results.vulnerabilities.push({
-          name: check.name,
-          severity: 'high',
-          patched: false
-        });
-        results.status = 'vulnerable';
-      }
-    }
-
     this.lastScan = Date.now();
     this.logAudit('VULNERABILITY_SCAN', results);
 
     return results;
-  }
-
-  // Auto-patch vulnerabilities
-  async autoPatch() {
-    const scan = await this.scanVulnerabilities();
-    const patches = [];
-
-    for (const vuln of scan.vulnerabilities) {
-      if (!vuln.patched) {
-        // Apply automatic patches
-        const patch = {
-          vulnerability: vuln.name,
-          patchedAt: Date.now(),
-          method: 'automatic'
-        };
-        this.vulnerabilityPatches.set(vuln.name, patch);
-        patches.push(patch);
-      }
-    }
-
-    this.logAudit('AUTO_PATCH', { patches });
-    return patches;
   }
 
   // Threat detection
@@ -250,8 +225,9 @@ class SecurityModule {
       lastScan: this.lastScan,
       auditLogSize: this.auditLog.length,
       threatsBlocked: this.threatDatabase.size,
-      patchesApplied: this.vulnerabilityPatches.size,
-      status: 'secure'
+      patchesApplied: 0,
+      dependencyRemediation: 'repository-review',
+      status: 'unverified'
     };
   }
 
@@ -270,7 +246,7 @@ const security = new SecurityModule();
 // ================================================
 const io = new Server(httpServer, {
   cors: {
-    origin: process.env.CORS_ORIGIN || '*',
+    origin: allowedOrigins.length ? allowedOrigins : false,
     methods: ['GET', 'POST']
   },
   pingTimeout: 60000
@@ -285,7 +261,7 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com'],
       imgSrc: ["'self'", 'data:', 'https:'],
@@ -315,41 +291,27 @@ app.use('/api/', limiter);
 // Stricter rate limit for auth endpoints
 const authLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
-  max: 5,
+  max: 20,
   message: { error: 'Too many authentication attempts.' }
 });
 
 // CORS
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || '*',
+  origin: allowedOrigins.length ? allowedOrigins : false,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID']
 }));
 
 // Body parsing with size limits
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 
 // Request ID and timing
 app.use((req, res, next) => {
   req.requestId = uuidv4();
   req.startTime = Date.now();
   res.setHeader('X-Request-ID', req.requestId);
-  next();
-});
-
-// Threat detection middleware
-app.use((req, res, next) => {
-  const threats = security.detectThreat(req);
-  if (threats.some(t => t.severity === 'critical')) {
-    security.logAudit('REQUEST_BLOCKED', {
-      ip: req.ip,
-      path: req.path,
-      threats
-    });
-    return res.status(403).json({ error: 'Request blocked by security system' });
-  }
   next();
 });
 
@@ -441,13 +403,13 @@ class AIModelManager {
 
   // Google Gemini
   async callGemini(messages, options = {}) {
-
-
+    const model = process.env.GOOGLE_CHAT_MODEL;
+    if (!model || !process.env.GOOGLE_API_KEY) throw new Error('Google provider not configured');
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GOOGLE_API_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GOOGLE_API_KEY },
         body: JSON.stringify({
           contents: messages.map(m => ({
             role: m.role === 'assistant' ? 'model' : 'user',
@@ -649,9 +611,9 @@ class WorkflowEngine {
   createWorkflow(userId, workflow) {
     const id = uuidv4();
     const newWorkflow = {
+      ...workflow,
       id,
       userId,
-      ...workflow,
       createdAt: Date.now(),
       updatedAt: Date.now()
     };
@@ -748,29 +710,10 @@ class WorkflowEngine {
       throw new Error('Invalid HTTP node URL');
     }
 
-    const protocol = parsed.protocol.toLowerCase();
-    if (protocol !== 'http:' && protocol !== 'https:') {
-      throw new Error('HTTP node URL must use http or https');
-    }
-
-    const hostname = parsed.hostname.toLowerCase();
-
-    // Basic protection against localhost and obvious private IP-style hosts.
-    const blockedHostnames = ['localhost', '127.0.0.1', '::1'];
-    if (blockedHostnames.includes(hostname)) {
-      throw new Error('HTTP node URL hostname is not allowed');
-    }
-
-    // Optionally enforce a simple allow-list by domain suffix.
-    // Adjust this to your environment as needed.
-    const allowedDomainSuffixes = []; // e.g., ['.example.com']
-    if (allowedDomainSuffixes.length > 0) {
-      const matchesAllowed = allowedDomainSuffixes.some(suffix =>
-        hostname === suffix.slice(1) || hostname.endsWith(suffix)
-      );
-      if (!matchesAllowed) {
-        throw new Error('HTTP node URL hostname is not in the allow-list');
-      }
+    // Only operator-configured exact HTTPS endpoints; no arbitrary network access.
+    const allowed = (process.env.WORKFLOW_HTTP_URLS || '').split(',').map(value => value.trim());
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash || !allowed.includes(parsed.href)) {
+      throw new Error('HTTP workflow endpoint is not configured');
     }
 
     return parsed.toString();
@@ -781,6 +724,8 @@ class WorkflowEngine {
     const safeUrl = this.validateHttpNodeUrl(url);
     const response = await fetch(safeUrl, {
       method: method || 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
       headers: headers || {},
       body: body ? JSON.stringify(body) : undefined
     });
@@ -806,7 +751,6 @@ class WorkflowEngine {
     if (typeof condition !== 'string' || !condition.trim()) {
       return { conditionResult: false };
     }
-    const { transform } = node.config || {};
     try {
       const result = await Jexl.eval(condition, context);
       return { conditionResult: !!result };
@@ -816,6 +760,7 @@ class WorkflowEngine {
   }
 
   async executeTransformNode(node, context) {
+    const { transform } = node.config || {};
     if (typeof transform !== 'string' || !transform.trim()) {
       return { transformError: 'Invalid transform expression' };
     }
@@ -838,11 +783,20 @@ const workflowEngine = new WorkflowEngine();
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'healthy',
-    security: security.getSecurityStatus(),
     timestamp: Date.now()
   });
 });
 
+// All non-public API routes require a server-verified MFA session.
+attachSecureRoutes(app, { store: authStore, rateLimiter: authLimiter });
+app.use('/api', requireAuth(authStore));
+app.get('/api/assistant/providers', (_req, res) => res.json({ providers: configuredProviders() }));
+app.post('/api/assistant/chat', async (req, res) => {
+  try { res.json(await requestAssistant(req.body)); }
+  catch (error) { res.status(error instanceof AssistantError ? error.status : 502).json({ error: error instanceof AssistantError ? error.message : 'AI provider request failed' }); }
+});
+app.use('/api/security', requireRole('admin', 'dev'));
+app.use('/api/workflows', requireRole('admin', 'dev'));
 // Security endpoints
 app.get('/api/security/status', (req, res) => {
   res.json(security.getSecurityStatus());
@@ -853,15 +807,9 @@ app.post('/api/security/scan', async (req, res) => {
   res.json(results);
 });
 
-app.post('/api/security/patch', async (req, res) => {
-  const patches = await security.autoPatch();
-  res.json({ patches });
-});
+app.post('/api/security/patch', requireRole('admin'), (req, res) => res.status(409).json({ error: 'Live servers cannot modify dependencies. Use npm run security:patch in a developer checkout and review the candidate, or review Dependabot pull requests.' }));
 
-app.post('/api/security/rotate-keys', (req, res) => {
-  const success = security.rotateKeys();
-  res.json({ success });
-});
+app.post('/api/security/rotate-keys', requireRole('admin'), (req, res) => res.status(501).json({ error: 'Online key rotation requires a data migration' }));
 
 app.get('/api/security/audit', (req, res) => {
   const { limit = 100, offset = 0 } = req.query;
@@ -874,34 +822,31 @@ app.get('/api/security/dashboard', async (req, res) => {
   try {
     const status = security.getSecurityStatus();
     const recentLogs = security.auditLog.slice(-10);
-    const threatsSummary = recentLogs.filter(l => l.type.includes('THREAT') || l.type.includes('ATTACK'));
+    const threatsSummary = recentLogs.filter(l => l.event.includes('THREAT') || l.event.includes('ATTACK'));
     
     res.json({
-      overallScore: status.securityScore || 92,
+      overallScore: null,
       encryptionStatus: 'AES-256-GCM',
       encryptionActive: true,
       lastScanTime: security.lastScan,
-      vulnerabilities: [
-        { id: 1, name: 'Outdated Dependencies', severity: 'medium', status: 'warning' },
-        { id: 2, name: 'API Key Exposure Risk', severity: 'low', status: 'info' },
-        { id: 3, name: 'TLS/SSL Configuration', severity: 'high', status: 'resolved' }
-      ],
+      vulnerabilities: [],
+      assessmentStatus: 'not_run',
       threats: threatsSummary.slice(0, 5).map(log => ({
-        type: log.type,
+        type: log.event,
         status: 'blocked',
         timestamp: log.timestamp
       })),
       recentActivity: recentLogs.slice(0, 10)
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Request failed' });
   }
 });
 
 // Security alerts endpoint
 app.get('/api/security/alerts', (req, res) => {
   const alerts = security.auditLog
-    .filter(l => l.type.includes('ERROR') || l.type.includes('THREAT') || l.type.includes('ATTACK'))
+    .filter(l => l.event.includes('ERROR') || l.event.includes('THREAT') || l.event.includes('ATTACK'))
     .slice(-20);
   
   res.json({
@@ -915,11 +860,11 @@ app.get('/api/security/alerts', (req, res) => {
 app.get('/api/security/encryption-health', (req, res) => {
   res.json({
     algorithm: 'AES-256-GCM',
-    keyRotationInterval: '24h',
-    lastKeyRotation: security.lastKeyRotation || Date.now(),
-    nextKeyRotation: (security.lastKeyRotation || Date.now()) + 86400000,
-    status: 'healthy',
-    certificateExpiry: Date.now() + 30 * 24 * 60 * 60 * 1000
+    keyRotationInterval: null,
+    lastKeyRotation: null,
+    nextKeyRotation: null,
+    status: 'unverified',
+    certificateExpiry: null
   });
 });
 
@@ -946,7 +891,7 @@ app.post('/api/chat', async (req, res) => {
     });
   } catch (error) {
     security.logAudit('CHAT_ERROR', { error: error.message });
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Request failed' });
   }
 });
 
@@ -957,13 +902,14 @@ app.post('/api/generate/image', async (req, res) => {
     const response = await aiManager.generateImage(prompt, options);
     res.json(response);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Request failed' });
   }
 });
 
 // Memory endpoints
 app.post('/api/memory', (req, res) => {
-  const { userId, content } = req.body;
+  const { content } = req.body;
+  const userId = req.user.id;
   const memory = {
     id: uuidv4(),
     userId,
@@ -975,18 +921,20 @@ app.post('/api/memory', (req, res) => {
 });
 
 app.get('/api/memory/:userId', (req, res) => {
+  if (req.params.userId !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   const memories = dataService.list('memories', { userId: req.params.userId });
   res.json(memories);
 });
 
 app.delete('/api/memory/:id', (req, res) => {
+  if (dataService.retrieve('memories', req.params.id)?.userId !== req.user.id) return res.status(404).json({ error: 'Memory not found' });
   const success = dataService.delete('memories', req.params.id);
   res.json({ success });
 });
 
 // Chat management
 app.post('/api/chats', (req, res) => {
-  const { userId } = req.body;
+  const userId = req.user.id;
   const chat = {
     id: uuidv4(),
     userId,
@@ -1000,13 +948,14 @@ app.post('/api/chats', (req, res) => {
 });
 
 app.get('/api/chats/:userId', (req, res) => {
+  if (req.params.userId !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   const chats = dataService.list('chats', { userId: req.params.userId });
   res.json(chats.sort((a, b) => b.updatedAt - a.updatedAt));
 });
 
 app.get('/api/chat/:chatId', (req, res) => {
   const chat = dataService.retrieve('chats', req.params.chatId);
-  if (chat) {
+  if (chat?.userId === req.user.id) {
     res.json(chat);
   } else {
     res.status(404).json({ error: 'Chat not found' });
@@ -1015,8 +964,9 @@ app.get('/api/chat/:chatId', (req, res) => {
 
 app.put('/api/chat/:chatId', (req, res) => {
   const existing = dataService.retrieve('chats', req.params.chatId);
-  if (existing) {
-    const updated = { ...existing, ...req.body, updatedAt: Date.now() };
+  if (existing?.userId === req.user.id) {
+    const { title, messages } = req.body;
+    const updated = { ...existing, ...(typeof title === 'string' ? { title } : {}), ...(Array.isArray(messages) ? { messages } : {}), updatedAt: Date.now() };
     dataService.store('chats', req.params.chatId, updated);
     res.json(updated);
   } else {
@@ -1025,18 +975,21 @@ app.put('/api/chat/:chatId', (req, res) => {
 });
 
 app.delete('/api/chat/:chatId', (req, res) => {
+  if (dataService.retrieve('chats', req.params.chatId)?.userId !== req.user.id) return res.status(404).json({ error: 'Chat not found' });
   const success = dataService.delete('chats', req.params.chatId);
   res.json({ success });
 });
 
 // Workflow endpoints
 app.post('/api/workflows', (req, res) => {
-  const { userId, ...workflow } = req.body;
+  const { userId: ignored, id: ignoredId, ...workflow } = req.body;
+  const userId = req.user.id;
   const newWorkflow = workflowEngine.createWorkflow(userId, workflow);
   res.json(newWorkflow);
 });
 
 app.get('/api/workflows/:userId', (req, res) => {
+  if (req.params.userId !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   const workflows = Array.from(workflowEngine.workflows.values())
     .filter(w => w.userId === req.params.userId);
   res.json(workflows);
@@ -1044,10 +997,11 @@ app.get('/api/workflows/:userId', (req, res) => {
 
 app.post('/api/workflows/:workflowId/execute', async (req, res) => {
   try {
+    if (workflowEngine.workflows.get(req.params.workflowId)?.userId !== req.user.id) return res.status(404).json({ error: 'Workflow not found' });
     const execution = await workflowEngine.executeWorkflow(req.params.workflowId, req.body);
     res.json(execution);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Request failed' });
   }
 });
 
@@ -1103,66 +1057,30 @@ app.get('/api/templates/app', (req, res) => {
 // ================================================
 
 io.use((socket, next) => {
-  // Authenticate socket connection
-  const token = socket.handshake.auth.token;
-  if (token) {
-    // Verify token
-    socket.userId = security.hash(token);
+  try {
+    socket.userId = authStore.authenticate(socket.handshake.auth.token).id;
     next();
-  } else {
-    socket.userId = uuidv4();
-    next();
-  }
+  } catch { next(new Error('Authentication required')); }
 });
-
-io.on('connection', (socket) => {
-  console.log(`Client connected: ${socket.id}`);
-  security.logAudit('SOCKET_CONNECT', { socketId: socket.id, userId: socket.userId });
-
-  // Voice call handling
-  socket.on('voice:start', (data) => {
-    socket.broadcast.emit('voice:started', { userId: socket.userId });
+io.on('connection', socket => {
+  socket.join('user:' + socket.userId);
+  socket.use((_packet, next) => {
+    try { authStore.authenticate(socket.handshake.auth.token); next(); }
+    catch { next(new Error('Session expired')); socket.disconnect(true); }
   });
-
-  socket.on('voice:data', (data) => {
-    // Encrypt voice data
-    const encrypted = security.encrypt(JSON.stringify(data));
-    socket.broadcast.emit('voice:data', encrypted);
-  });
-
-  socket.on('voice:end', () => {
-    socket.broadcast.emit('voice:ended', { userId: socket.userId });
-  });
-
-  // Real-time chat
-  socket.on('chat:message', (data) => {
-    const encrypted = security.encrypt(JSON.stringify(data));
-    socket.broadcast.emit('chat:message', encrypted);
-  });
-
-  // Workflow updates
-  socket.on('workflow:update', (data) => {
-    socket.broadcast.emit('workflow:updated', data);
-  });
-
-  socket.on('disconnect', () => {
-    security.logAudit('SOCKET_DISCONNECT', { socketId: socket.id });
-  });
+  // Only deliver events to other sessions of the same authenticated account.
+  for (const event of ['voice:start', 'voice:data', 'voice:end', 'chat:message', 'workflow:update']) {
+    socket.on(event, data => socket.to('user:' + socket.userId).emit(event, data));
+  }
 });
 
 // ================================================
 // AUTO-PATCHING SCHEDULER
 // ================================================
 
-setInterval(async () => {
-  console.log('Running automated security scan...');
-  const scan = await security.scanVulnerabilities();
-
-  if (scan.vulnerabilities.length > 0) {
-    console.log('Vulnerabilities detected, auto-patching...');
-    await security.autoPatch();
-  }
-}, 60 * 60 * 1000); // Every hour
+app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found' }));
+app.use(express.static(path.resolve('dist')));
+app.get('/', (_req, res) => res.sendFile(path.resolve('dist/index.html')));
 
 // ================================================
 // ERROR HANDLING
@@ -1188,7 +1106,8 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3001;
 
-httpServer.listen(PORT, () => {
+httpServer.listen(PORT, localPasswordOnly ? '127.0.0.1' : undefined, () => {
+  if (localPasswordOnly) console.warn('LOCAL DEVELOPMENT ONLY: password-only sign-in enabled; MFA remains required in production.');
   console.log(`
 ╔════════════════════════════════════════════════════════════════╗
 ║                                                                ║
@@ -1202,9 +1121,9 @@ httpServer.listen(PORT, () => {
 ║              🛡️  NEXUS AI PRO - SECURE SERVER  🛡️              ║
 ║                                                                ║
 ║     🔒 Military-Grade AES-256-GCM Encryption: ACTIVE          ║
-║     🛡️  Auto-Patching: ENABLED                                ║
+║     🛡️  Dependency updates: REVIEWED PRs / npm security:patch      ║
 ║     📡 Server running on port ${PORT}                            ║
-║     🔐 Security Status: SECURE                                 ║
+║     🔐 Security Status: UNVERIFIED                                 ║
 ║                                                                ║
 ╚════════════════════════════════════════════════════════════════╝
   `);

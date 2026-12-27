@@ -8,6 +8,7 @@ import react from '@vitejs/plugin-react';
 // import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  base: './',
   plugins: [
     react()
     // VitePWA disabled due to workbox generation error
@@ -15,10 +16,10 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
-    host: true,
+    host: '127.0.0.1',
     proxy: {
       '/api': {
-        target: 'http://localhost:3001',
+        target: process.env.NEXUS_DEV_API_TARGET || 'http://127.0.0.1:3001',
         changeOrigin: true,
         secure: false
       }
@@ -27,13 +28,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    minify: 'terser',
-    terserOptions: {
-      compress: {
-        drop_console: true,
-        drop_debugger: true
-      }
-    },
+    minify: 'esbuild',
     rollupOptions: {
       output: {
         manualChunks: {

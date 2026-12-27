@@ -4,7 +4,7 @@
 # ================================================
 
 # Stage 1: Build
-FROM node:18-bullseye-slim AS builder
+FROM node:24-bookworm-slim AS builder
 
 # Install build deps required by some native modules (kept minimal)
 RUN apt-get update && \

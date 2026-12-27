@@ -644,7 +644,7 @@ export default function NexusAI() {
     voiceEnabled: true,
     autoSpeak: false,
     e2eEncryption: true,
-    autoPatch: true,
+    autoPatch: false,
     securityLevel: 'military',
     apiKeys: {}
   });
@@ -774,15 +774,6 @@ export default function NexusAI() {
         overallScore: 92
       }));
     }
-  };
-
-  const patchVulnerability = (vulnId) => {
-    setSecurityScan(prev => ({
-      ...prev,
-      vulnerabilities: prev.vulnerabilities.map(v =>
-        v.id === vulnId ? { ...v, status: 'patched' } : v
-      )
-    }));
   };
 
   // File handling
@@ -1062,17 +1053,12 @@ export default function NexusAI() {
                           </div>
                           <div className="vuln-desc">{vuln.description}</div>
                           {vuln.status !== 'patched' && (
-                            <button 
-                              className="patch-btn"
-                              onClick={() => patchVulnerability(vuln.id)}
-                            >
-                              <Wrench size={14} /> Patch Now
-                            </button>
+                            <span className="vuln-desc">Review dependency updates in GitHub or run npm run security:patch in a developer checkout.</span>
                           )}
                         </div>
                       ))
                     ) : (
-                      <div className="empty-state">No vulnerabilities detected</div>
+                      <div className="empty-state">No verified security findings available in this demo.</div>
                     )}
                   </div>
                 </div>

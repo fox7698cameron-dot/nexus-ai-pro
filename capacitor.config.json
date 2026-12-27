@@ -1,0 +1,15 @@
+{
+  "appId": "com.cameronfox.nexusaipro",
+  "appName": "Nexus AI Pro",
+  "webDir": "dist",
+  "server": {
+    "hostname": "localhost",
+    "androidScheme": "https",
+    "iosScheme": "capacitor",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

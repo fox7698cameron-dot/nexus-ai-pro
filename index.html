@@ -15,11 +15,9 @@
     <title>Nexus AI Pro | Secure Multi-Model AI Platform</title>
     
     <!-- Favicon -->
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'><stop offset='0%25' style='stop-color:%23667eea'/><stop offset='50%25' style='stop-color:%23764ba2'/><stop offset='100%25' style='stop-color:%23f472b6'/></linearGradient></defs><rect width='100' height='100' rx='20' fill='url(%23g)'/><text x='50' y='65' font-size='50' text-anchor='middle' fill='white'>✨</text></svg>" />
+    <link rel="icon" type="image/svg+xml" href="./assets/app-icon.svg" />
     
     <!-- Preconnect to API endpoints -->
-    <link rel="preconnect" href="https://api.anthropic.com" />
-    <link rel="preconnect" href="https://api.openai.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     
@@ -140,7 +138,7 @@
     
     <!-- Loading screen -->
     <div class="loading-screen" id="loading">
-      <div class="loading-logo">✨</div>
+      <img class="loading-logo" src="./assets/app-icon.svg" alt="Nexus AI Pro"/>
       <div class="loading-text">NEXUS AI PRO</div>
       <div class="loading-subtitle">Initializing secure environment...</div>
       <div class="loading-bar">
@@ -156,13 +154,5 @@
     </div>
     
     <script type="module" src="/main.jsx"></script>
-    <script>
-      // Hide loading screen when app is ready
-      window.addEventListener('load', () => {
-        setTimeout(() => {
-          document.getElementById('loading')?.classList.add('hidden');
-        }, 1000);
-      });
-    </script>
   </body>
 </html>

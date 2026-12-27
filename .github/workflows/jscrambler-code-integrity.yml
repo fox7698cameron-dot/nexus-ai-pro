@@ -31,6 +31,18 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+      - name: Verify scanner configuration
+        shell: bash
+        env:
+          JSCRAMBLER_APPLICATION_ID: ${{ secrets.JSCRAMBLER_APPLICATION_ID }}
+          JSCRAMBLER_SECRET_KEY: ${{ secrets.JSCRAMBLER_SECRET_KEY }}
+          JSCRAMBLER_ACCESS_KEY: ${{ secrets.JSCRAMBLER_ACCESS_KEY }}
+        run: |
+          if [[ -z "$JSCRAMBLER_APPLICATION_ID" || -z "$JSCRAMBLER_SECRET_KEY" || -z "$JSCRAMBLER_ACCESS_KEY" ]]; then
+            echo "::error::Configure Jscrambler application ID, access key and secret key in GitHub Actions secrets. Protection not performed."
+            exit 1
+          fi
+
       - name: Jscrambler Code Integrity
         id: jscrambler
         uses: jscrambler/code-integrity-actions/protect@ab65962a2ecffcc362b75a997e24a181d0bde5fb

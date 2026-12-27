@@ -23,3 +23,11 @@ test('provider transport uses operator model and fixed endpoint, validates messa
   await assert.rejects(requestAssistant({provider:'openai',messages:[{role:'user',content:'hi'}]}, {env:{}}), {status:503});
   await assert.rejects(requestAssistant({provider:'openai',messages:[{role:'user',content:'hi'}]}, {env,fetcher:async()=>({ok:false})}), {status:502});
 });
+
+test('local Ollama is opt-in and fixed to the loopback API, never enabled in production', async () => {
+  const env={NODE_ENV:'development',OLLAMA_CHAT_MODEL:'qwen2.5:3b'};
+  assert.equal(configuredProviders(env)[0].id,'ollama');
+  assert.equal(configuredProviders({...env,NODE_ENV:'production'}).length,0);
+  const response=await requestAssistant({provider:'ollama',messages:[{role:'user',content:'hello'}],url:'https://untrusted.example'}, {env,fetcher:async(url,options)=>{assert.equal(url,'http://127.0.0.1:11434/api/chat');assert.equal(JSON.parse(options.body).model,'qwen2.5:3b');return {ok:true,json:async()=>({message:{content:'local reply'}})};}});
+  assert.equal(response.text,'local reply');
+});

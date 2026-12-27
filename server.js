@@ -792,8 +792,14 @@ attachSecureRoutes(app, { store: authStore, rateLimiter: authLimiter });
 app.use('/api', requireAuth(authStore));
 app.get('/api/assistant/providers', (_req, res) => res.json({ providers: configuredProviders() }));
 app.post('/api/assistant/chat', async (req, res) => {
-  try { res.json(await requestAssistant(req.body)); }
-  catch (error) { res.status(error instanceof AssistantError ? error.status : 502).json({ error: error instanceof AssistantError ? error.message : 'AI provider request failed' }); }
+  let result;
+  try { result = await requestAssistant(req.body); }
+  catch (error) {
+    if (!(error instanceof AssistantError) || error.status === 502) { try { authStore.recordAIUsage(req.user.id, req.body?.provider, false); } catch { /* do not expose storage details */ } }
+    return res.status(error instanceof AssistantError ? error.status : 502).json({ error: error instanceof AssistantError ? error.message : 'AI provider request failed' });
+  }
+  try { authStore.recordAIUsage(req.user.id, result.provider, true); } catch { return res.status(500).json({error:'Usage storage unavailable'}); }
+  res.json(result);
 });
 app.use('/api/security', requireRole('admin', 'dev'));
 app.use('/api/workflows', requireRole('admin', 'dev'));

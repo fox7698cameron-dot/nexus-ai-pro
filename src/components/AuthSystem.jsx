@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import logo from '../../assets/app-icon.svg';
 
 import { apiRequest } from '../client/api.js';
 function request(url, body, token) {
@@ -39,16 +40,16 @@ export default function AuthSystem({ onAuthSuccess }) {
     finally { setBusy(false); }
   }
 
-  const input = { display: 'block', width: '100%', padding: 12, boxSizing: 'border-box', borderRadius: 8, border: '1px solid #555', background: '#181827', color: 'white', marginBottom: 16 };
+  const input = {};
   return (
-    <main style={{ height: '100dvh', overflowY: 'auto', background: '#0f0f1a', color: '#fff', display: 'grid', alignItems: 'safe center', justifyItems: 'center', fontFamily: 'system-ui', padding: 20 }}>
-      <form onSubmit={submit} style={{ width: '100%', maxWidth: 420, padding: 24, background: '#232336', borderRadius: 16 }}>
-        <h1>Nexus AI Pro</h1>
+    <main className="nx-auth">
+      <form onSubmit={submit}>
+        <img src={logo} alt=""/><h1>Nexus AI Pro</h1>
         {pendingSession ? <>
           <h2>Save your recovery key</h2>
           <p>Store this one-time key offline in a secure place. It can reset both your password and authenticator. It will not be shown again.</p>
           <code style={{ display: 'block', overflowWrap: 'anywhere', userSelect: 'all' }}>{pendingSession.recoveryKey}</code>
-          <button type="button" style={input} onClick={() => { const { recoveryKey: _key, ...session } = pendingSession; onAuthSuccess(session); }}>I saved my recovery key — continue</button>
+          <button type="button" className="nx-button" onClick={() => { const { recoveryKey: _key, ...session } = pendingSession; onAuthSuccess(session); }}>I saved my recovery key — continue</button>
         </> : <>
         <h2>{challenge ? 'Authenticator verification' : recover ? 'Recover account' : register ? 'Create account' : 'Sign in'}</h2>
         {challenge ? <>
@@ -61,10 +62,10 @@ export default function AuthSystem({ onAuthSuccess }) {
           <label>{recover ? 'New password' : 'Password'}<input style={input} type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete={register || recover ? 'new-password' : 'current-password'} /></label>
           {(register || recover) && <p>Use at least 13 characters with uppercase, lowercase, number and symbol.</p>}
         </>}
-        {error && <p role="alert" style={{ color: '#fca5a5' }}>{error}</p>}
-        <button type="submit" disabled={busy} style={{ ...input, background: '#635bdb', cursor: 'pointer' }}>{busy ? 'Please wait…' : challenge ? 'Verify' : recover ? 'Reset and enroll authenticator' : register ? 'Register' : 'Sign in'}</button>
-        <button type="button" disabled={busy} onClick={() => { if (challenge) { setChallenge(null); setCode(''); } else { setRecover(false); setRegister(recover ? false : !register); } setError(''); }} style={{ ...input, cursor: 'pointer' }}>{challenge ? 'Start over' : recover ? 'Return to sign in' : register ? 'Already have an account?' : 'Create account'}</button>
-        {!challenge && !register && !recover && <button type="button" style={input} disabled={busy} onClick={() => { setRecover(true); setError(''); setPassword(''); }}>Recover with offline key</button>}
+        {error && <p role="alert" className="nx-error">{error}</p>}
+        <button type="submit" disabled={busy} className="nx-button nx-primary">{busy ? 'Please wait…' : challenge ? 'Verify' : recover ? 'Reset and enroll authenticator' : register ? 'Register' : 'Sign in'}</button>
+        <button type="button" disabled={busy} onClick={() => { if (challenge) { setChallenge(null); setCode(''); } else { setRecover(false); setRegister(recover ? false : !register); } setError(''); }} className="nx-button">{challenge ? 'Start over' : recover ? 'Return to sign in' : register ? 'Already have an account?' : 'Create account'}</button>
+        {!challenge && !register && !recover && <button type="button" className="nx-button" disabled={busy} onClick={() => { setRecover(true); setError(''); setPassword(''); }}>Recover with offline key</button>}
         <p>Authenticator-app MFA is supported. Biometric, SMS and hardware-key verification are not yet available.</p>
         </>}
       </form>

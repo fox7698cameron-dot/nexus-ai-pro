@@ -49,6 +49,20 @@ jobs:
       # and run them directly from within your pipeline. It is recommended to review the Fortify GitHub Action
       # documentation at https://github.com/fortify/github-action#readme for more information on the various
       # configuration options and available sub-actions.
+      - name: Verify scanner configuration
+        shell: bash
+        env:
+          FOD_TENANT: ${{ secrets.FOD_TENANT }}
+          FOD_USER: ${{ secrets.FOD_USER }}
+          FOD_PAT: ${{ secrets.FOD_PAT }}
+          FOD_CLIENT_ID: ${{ secrets.FOD_CLIENT_ID }}
+          FOD_CLIENT_SECRET: ${{ secrets.FOD_CLIENT_SECRET }}
+        run: |
+          if [[ -z "$FOD_TENANT" || ( ( -z "$FOD_USER" || -z "$FOD_PAT" ) && ( -z "$FOD_CLIENT_ID" || -z "$FOD_CLIENT_SECRET" ) ) ]]; then
+            echo "::error::Configure Fortify tenant and user/PAT or client ID/secret in GitHub Actions secrets. Scan not performed."
+            exit 1
+          fi
+
       - name: Run Fortify Scan
         # Specify Fortify GitHub Action version to run. As per GitHub starter workflow requirements, this example
         # uses the commit id corresponding to version 1.6.2. It is recommended to check whether any later releases

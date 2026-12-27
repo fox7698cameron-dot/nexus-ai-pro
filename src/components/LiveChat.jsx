@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Bot, CircleAlert, Send, Plus, Server } from 'lucide-react';
 import { apiRequest } from '../client/api.js';
 
 export default function LiveChat({ token }) {
@@ -45,25 +46,13 @@ export default function LiveChat({ token }) {
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
-  return <section style={{ maxWidth: 900, margin: 'auto', padding: '72px 20px 24px', color: '#fff' }}>
-    <h1>AI Workspace</h1>
-    <p>Live text chat using your server-configured providers. Your latest conversation is saved encrypted on the server; older messages may be removed at the history limit. New chat deletes the saved conversation. Messages are sent to the selected provider; this is not end-to-end encrypted chat.</p>
-    {providers === null && !error && <p>Loading providers…</p>}
-    {providers?.length === 0 && <p role="status">No AI provider is configured. An administrator must configure provider credentials and model names on the backend.</p>}
-    {!!providers?.length && <>
-      <label>Provider <select value={provider} onChange={e => setProvider(e.target.value)} disabled={busy}>
-        {providers.map(p => <option key={p.id} value={p.id}>{p.name} — {p.model}</option>)}
-      </select></label>
-      <button type="button" disabled={busy || revision === null} onClick={clearHistory} style={{ marginLeft: 12 }}>New chat</button>
-      <div aria-live="polite" style={{ minHeight: 180, padding: '20px 0', display: 'grid', gap: 12 }}>
-        {messages.map((m,i) => <div key={i} style={{ background: m.role === 'user' ? '#34315b' : '#242436', borderRadius: 12, padding: 14, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><strong>{m.role === 'user' ? 'You' : 'Assistant'}</strong><div>{m.content}</div></div>)}
-      </div>
-      <form onSubmit={send}>
-        <label htmlFor="chat-prompt">Message</label>
-        <textarea id="chat-prompt" required value={input} maxLength={12000} onChange={e => setInput(e.target.value)} disabled={busy} rows={4} style={{ display: 'block', width: '100%', color: '#fff', background: '#242436', padding: 12, borderRadius: 8 }} />
-        <button disabled={busy || revision === null || !input.trim()} type="submit" style={{ marginTop: 12, padding: '10px 20px', background: '#635bdb', color: '#fff', border: 0, borderRadius: 8 }}>{busy ? 'Waiting for provider…' : 'Send'}</button>
-      </form>
-    </>}
-    {error && <p role="alert" style={{ color: '#fca5a5' }}>{error}</p>}
+  return <section className="nx-page">
+    <div className="nx-page-heading"><div><p className="nx-eyebrow">Conversation</p><h1>AI Workspace</h1><p>Saved on your server; messages are sent to the selected provider.</p></div><button className="nx-button" disabled={busy || revision === null} onClick={clearHistory}><Plus size={18}/> New chat</button></div>
+    {providers === null && !error && <p role="status">Loading providers…</p>}
+    {providers?.length === 0 && <div className="nx-card"><div className="nx-card-heading"><h2><Server size={20}/> Connect an AI provider</h2></div><p className="nx-muted">No provider credentials or local model are configured. Configure one of the following on the server, then restart it. Never enter API keys into chat.</p><div className="nx-provider-row"><strong>Ollama · local development</strong><code>OLLAMA_CHAT_MODEL</code></div><div className="nx-provider-row"><strong>OpenAI</strong><code>OPENAI_API_KEY</code></div><div className="nx-provider-row"><strong>Anthropic</strong><code>ANTHROPIC_API_KEY + ANTHROPIC_CHAT_MODEL</code></div><div className="nx-provider-row"><strong>Google Gemini</strong><code>GOOGLE_API_KEY + GOOGLE_CHAT_MODEL</code></div><p className="nx-muted">See .env.example for the required server variables. Local models must already be installed and running.</p></div>}
+    {providers?.length > 0 && <div className="nx-card nx-chat-tools"><label htmlFor="nx-provider">Model</label><select id="nx-provider" className="nx-select" value={provider} onChange={e=>setProvider(e.target.value)} disabled={busy}>{providers.map(p=><option key={p.id} value={p.id}>{p.name} — {p.model}</option>)}</select><span className="nx-muted">Configured · availability checked on request</span></div>}
+    <div className="nx-card nx-chat-messages" aria-live="polite">{messages.length===0?<div className="nx-loading" style={{height:'auto',minHeight:180}}><Bot size={34}/> {providers?.length?'Start a conversation':'Your saved conversation will appear here'}</div>:messages.map((m,i)=><div key={i} className={`nx-message ${m.role==='user'?'nx-message-user':''}`}><strong>{m.role==='user'?'You':'Assistant'}</strong><div>{m.content}</div></div>)}{busy&&<p className="nx-muted">Waiting for provider…</p>}</div>
+    <form className="nx-card nx-chat-form" onSubmit={send}><label htmlFor="chat-prompt">Message</label><textarea id="chat-prompt" required value={input} maxLength={12000} onChange={e=>setInput(e.target.value)} disabled={busy||!provider} placeholder={provider?'Ask a question…':'Connect a provider to start'} rows={4}/><button className="nx-button nx-primary" disabled={busy||revision===null||!provider||!input.trim()} type="submit"><Send size={16}/> Send message</button><p className="nx-muted">History is encrypted at rest, not end-to-end encrypted. New chat removes the saved conversation.</p></form>
+    {error&&<p className="nx-error" role="alert"><CircleAlert size={16}/> {error}</p>}
   </section>;
 }

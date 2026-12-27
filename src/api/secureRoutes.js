@@ -234,6 +234,33 @@ export class AuthStore {
     });
   }
   authenticate(token) { return publicUser(this.resolveSession(token, 'access').user); }
+  accountMetrics(userId) {
+    const user = this.state.users.find(u => u.id === userId);
+    if (!user) throw unauthorized();
+    const counts = user.aiUsage || {};
+    const days = Array.from({length: 7}, (_, index) => new Date(this.now() - (6-index)*86400000).toISOString().slice(0,10));
+    const daily = days.map(date => ({date, requests: Object.values(counts[date] || {}).reduce((n, v) => n + v.success + v.failed, 0)}));
+    const providers = {};
+    for (const day of days) for (const [id, v] of Object.entries(counts[day] || {})) {
+      const result = providers[id] ||= {success:0, failed:0}; result.success += v.success; result.failed += v.failed;
+    }
+    const totals = Object.values(providers).reduce((a,v)=>({success:a.success+v.success,failed:a.failed+v.failed}),{success:0,failed:0});
+    return { user: publicUser(user), mfaEnrolled: user.enrolled === true, savedMessages: user.conversation?.messages?.length || 0, activeSessions: this.state.tokens.filter(t=>t.userId===userId && (t.type==='access' || (this.localPasswordOnly && t.type==='development-access')) && t.expires>this.now()).length, daily, providers, totals };
+  }
+  recordAIUsage(userId, provider, success) {
+    if (!['openai','anthropic','google','ollama'].includes(provider)) return;
+    return this.mutate(() => {
+      const user = this.state.users.find(u=>u.id===userId);
+      if (!user) throw unauthorized();
+      const date = new Date(this.now()).toISOString().slice(0,10);
+      const cutoff = new Date(this.now()-30*86400000).toISOString().slice(0,10);
+      const usage = user.aiUsage ||= {};
+      for (const key of Object.keys(usage)) if (key < cutoff) delete usage[key];
+      const day = usage[date] ||= {};
+      const counters = day[provider] ||= {success:0,failed:0};
+      counters[success ? 'success' : 'failed']++;
+    });
+  }
   getConversation(userId) {
     const user = this.state.users.find(u => u.id === userId);
     if (!user) throw unauthorized();
@@ -286,6 +313,7 @@ export function attachSecureRoutes(app, { store, rateLimiter }) {
   app.post('/api/auth/logout', auth, endpoint(req => { store.logout(bearer(req)); return { success: true }; }));
   app.get('/api/assistant/history', auth, endpoint(req => store.getConversation(req.user.id)));
   app.put('/api/assistant/history', auth, endpoint(req => store.saveConversation(req.user.id, req.body)));
+  app.get('/api/account/metrics', auth, endpoint(req => store.accountMetrics(req.user.id)));
   app.get('/api/profile', auth, endpoint(req => ({ success: true, user: req.user })));
   app.get('/api/admin/stats', auth, requireRole('admin'), endpoint(() => ({ success: true, stats: { totalUsers: store.state.users.length, activeSessions: store.state.tokens.filter(t => t.type === 'access' && t.expires > store.now()).length } })));
   for (const route of ['/api/translate', '/api/payment/create-intent']) {

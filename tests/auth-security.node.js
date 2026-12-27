@@ -137,3 +137,11 @@ test('local password-only sessions require a real password, cannot become produc
   assert.throws(() => localPasswordOnlyEnabled({ NODE_ENV:'production', NEXUS_DEV_SKIP_MFA:'1' }));
   assert.throws(() => localPasswordOnlyEnabled({ NEXUS_DEV_SKIP_MFA:'1' }));
 });
+
+test('account metrics record real usage per user and persist on restart', async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'nexus-metrics-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const config={directory,key:'ef'.repeat(32),localPasswordOnly:true};const store=new AuthStore(config);
+  const a=await store.register({username:'metricsA',email:'a@example.test',password:'Long-Example-Password1'});const b=await store.register({username:'metricsB',email:'b@example.test',password:'Long-Example-Password1'});
+  store.recordAIUsage(a.user.id,'ollama',true);store.recordAIUsage(a.user.id,'openai',false);store.recordAIUsage(a.user.id,'untrusted',true);
+  const reloaded=new AuthStore(config);assert.deepEqual(reloaded.accountMetrics(a.user.id).totals,{success:1,failed:1});assert.deepEqual(reloaded.accountMetrics(b.user.id).totals,{success:0,failed:0});assert.equal(reloaded.accountMetrics(a.user.id).daily.reduce((n,d)=>n+d.requests,0),2);
+});

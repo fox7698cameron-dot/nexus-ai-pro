@@ -52,7 +52,7 @@ jobs:
           NODE_ENV: test
 
       - name: Check for secrets
-        uses: trufflesecurity/trufflehog@b69ed1309db4eb5efc9c2ba2647266a64530c271 # main
+        uses: trufflesecurity/trufflehog@de08ba546b29b41af0a67d8eb5e2e85f60182a3c # main
         with:
           path: ./
           base: main

@@ -63,3 +63,9 @@ In the repository's Settings → Secrets and variables → Actions, add the foll
 - Jscrambler: `JSCRAMBLER_APPLICATION_ID`, `JSCRAMBLER_ACCESS_KEY`, `JSCRAMBLER_SECRET_KEY`.
 
 After configuring these, manually run the Fortify AST Scan and Jscrambler Code Integrity workflows from the Actions tab on main. Missing credentials intentionally fail the preflight; they do not mean a scan has found a vulnerability, nor do they constitute successful protection.
+
+### Startup security status and account registration
+
+On every startup the backend tests its actual AES-256-GCM encryption/decryption, nonce generation, rejection of changed ciphertext, tags and AAD, and rejection of malformed and unknown session tokens. The listening socket opens only if all checks pass. The status and privileged runtime scan endpoints report the same scoped checks; /api/health reports degraded if a subsequent check fails. Runtime checks do not run dependency audits, Fortify, Jscrambler, or verify production HTTPS. Use npm run security:scan and the CI scanners separately. Local-development password-only mode is labeled explicitly.
+
+Registration requires both a unique username (case-insensitive) and a unique email. Duplicate username and email conflicts now give actionable guidance. If you leave authenticator enrollment after registering, return to sign-in to resume rather than registering again.

@@ -17,8 +17,11 @@ test('actual backend enforces session and object ownership, including legacy rou
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.resolve(import.meta.dirname, '..'),
     env: { ...process.env, NODE_ENV: 'test', NEXUS_DEV_SKIP_MFA: '0', PORT: String(port), AUTH_DATA_DIR: directory, AUTH_STORE_KEY: 'cd'.repeat(32) },
-    stdio: 'ignore'
+    stdio: ['ignore', 'pipe', 'pipe']
   });
+  let output = '';
+  child.stdout.on('data', data => { output += data.toString(); });
+  child.stderr.on('data', data => { output += data.toString(); });
   t.after(async () => {
     if (child.exitCode === null) { child.kill(); await once(child, 'exit'); }
     fs.rmSync(directory, { recursive: true, force: true });
@@ -30,6 +33,8 @@ test('actual backend enforces session and object ownership, including legacy rou
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(healthy, 'server started');
+  assert.match(output, /Security Status: RUNTIME CHECKS PASSED/);
+  assert.match(output, /Vulnerability assessment: NOT RUN IN SERVER/);
   async function call(route, method = 'GET', body, token) {
     const response = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: response.status, data: await response.json() };

@@ -117,11 +117,13 @@ export class AuthStore {
   async register({ username, email, password } = {}) {
     const name = validateUsername(username), pass = validatePasswordStrength(password);
     if (!name.valid || !pass.valid) throw new AuthError(400, name.error || pass.error);
+    if (typeof email === 'string') email = email.trim();
     if (typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AuthError(400, 'Valid email required');
     const salt = generateToken(16);
     const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
     return this.mutate(() => {
-      if (this.state.users.some(u => keyFor(u.username) === keyFor(name.username) || keyFor(u.email) === keyFor(email))) throw new AuthError(409, 'Account already exists');
+      if (this.state.users.some(u => keyFor(u.username) === keyFor(name.username))) throw new AuthError(409, 'That username is taken. Choose a different username, or sign in if you already registered.');
+      if (this.state.users.some(u => keyFor(u.email) === keyFor(email))) throw new AuthError(409, 'Unable to register with that email. Use a different email or sign in to your existing account.');
       const user = { id: generateToken(16), username: name.username, email, role: 'user', salt, passwordHash, totpSecret: generateTOTPSecret(), enrolled: false, lastCounter: -1 };
       this.state.users.push(user);
       return this.signIn(user);

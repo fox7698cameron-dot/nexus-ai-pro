@@ -56,15 +56,15 @@ export default function AuthSystem({ onAuthSuccess }) {
           {challenge.totp && <p>In your authenticator app, add an account using this setup key. Keep it private. <code style={{ display: 'block', overflowWrap: 'anywhere', userSelect: 'all' }}>{challenge.totp.secret}</code></p>}
           <label>Authenticator code<input style={input} value={code} onChange={e => setCode(e.target.value)} required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} /></label>
         </> : <>
-          <label>Username<input style={input} value={username} onChange={e => setUsername(e.target.value)} required autoComplete="username" maxLength={64} /></label>
-          {register && <label>Email<input style={input} type="email" value={email} onChange={e => setEmail(e.target.value)} required autoComplete="email" /></label>}
+          <label>{register ? 'Choose a unique username' : 'Username'}<input style={input} value={username} onChange={e => setUsername(e.target.value)} required autoComplete="username" maxLength={64} /></label>
+          {register && <><p>Your username and email must each be unused. Changing only the email will not free an existing username.</p><label>Email<input style={input} type="email" value={email} onChange={e => setEmail(e.target.value)} required maxLength={254} autoComplete="email" /></label></>}
           {recover && <label>Offline recovery key<input style={input} value={recoveryKey} onChange={e => setRecoveryKey(e.target.value)} required minLength={64} maxLength={64} autoComplete="off" /></label>}
           <label>{recover ? 'New password' : 'Password'}<input style={input} type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete={register || recover ? 'new-password' : 'current-password'} /></label>
           {(register || recover) && <p>Use at least 13 characters with uppercase, lowercase, number and symbol.</p>}
         </>}
         {error && <p role="alert" className="nx-error">{error}</p>}
         <button type="submit" disabled={busy} className="nx-button nx-primary">{busy ? 'Please wait…' : challenge ? 'Verify' : recover ? 'Reset and enroll authenticator' : register ? 'Register' : 'Sign in'}</button>
-        <button type="button" disabled={busy} onClick={() => { if (challenge) { setChallenge(null); setCode(''); } else { setRecover(false); setRegister(recover ? false : !register); } setError(''); }} className="nx-button">{challenge ? 'Start over' : recover ? 'Return to sign in' : register ? 'Already have an account?' : 'Create account'}</button>
+        <button type="button" disabled={busy} onClick={() => { if (challenge) { setChallenge(null); setCode(''); setRegister(false); setRecover(false); } else { if (!register && !recover) { setUsername(''); setEmail(''); } setRecover(false); setRegister(recover ? false : !register); } setPassword(''); setError(''); }} className="nx-button">{challenge ? 'Return to sign in' : recover ? 'Return to sign in' : register ? 'Already have an account?' : 'Create account'}</button>
         {!challenge && !register && !recover && <button type="button" className="nx-button" disabled={busy} onClick={() => { setRecover(true); setError(''); setPassword(''); }}>Recover with offline key</button>}
         <p>Authenticator-app MFA is supported. Biometric, SMS and hardware-key verification are not yet available.</p>
         </>}

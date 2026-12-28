@@ -17,6 +17,7 @@ import { v4 as uuidv4 } from 'uuid';
 import Jexl from 'jexl';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runRuntimeSecurityChecks } from './src/api/runtimeSecurity.js';
 import { configuredProviders, requestAssistant, AssistantError } from './src/api/assistant.js';
 import { AuthStore, attachSecureRoutes, requireAuth, requireRole, localPasswordOnlyEnabled } from './src/api/secureRoutes.js';
 
@@ -53,7 +54,8 @@ class SecurityModule {
     this.masterKey = this.deriveMasterKey();
     this.auditLog = [];
     this.threatDatabase = new Set();
-    this.lastScan = Date.now();
+    this.lastScan = null;
+    this.runtimeAssessment = null;
   }
 
   // Derive master encryption key
@@ -95,7 +97,7 @@ class SecurityModule {
   }
 
   // AES-256-GCM Decryption
-  decrypt(encryptedData, additionalData = '') {
+  decrypt(encryptedData, additionalData = '', { logFailure = true } = {}) {
     try {
       const { iv, encrypted, tag } = encryptedData;
       const decipher = crypto.createDecipheriv(
@@ -118,7 +120,7 @@ class SecurityModule {
 
       return decrypted.toString('utf8');
     } catch (error) {
-      this.logAudit('DECRYPTION_ERROR', { error: error.message });
+      if (logFailure) this.logAudit('DECRYPTION_ERROR', { error: error.message });
       throw new Error('Decryption failed - data may be tampered');
     }
   }
@@ -157,23 +159,18 @@ class SecurityModule {
     return entry;
   }
 
-  // Vulnerability scanning
-  async scanVulnerabilities() {
-    const results = {
-      timestamp: Date.now(),
-      vulnerabilities: [],
-      status: 'unverified'
-    };
-
-    results.status = 'partial';
-    results.checks = [
-      { name: 'Encryption key initialized', status: this.masterKey.length === 32 ? 'pass' : 'fail' },
-      { name: 'Vulnerability assessment', status: 'not_run' }
-    ];
-    this.lastScan = Date.now();
-    this.logAudit('VULNERABILITY_SCAN', results);
-
-    return results;
+  // Local runtime self-test only. Dependency/SAST tools run outside the HTTP server.
+  scanVulnerabilities() {
+    const result = runRuntimeSecurityChecks({
+      encrypt: (value, aad) => this.encrypt(value, aad),
+      decrypt: (value, aad) => this.decrypt(value, aad, { logFailure: false }),
+      authenticate: token => authStore.authenticate(token),
+      localPasswordOnly
+    });
+    this.runtimeAssessment = result;
+    this.lastScan = result.timestamp;
+    this.logAudit('RUNTIME_SECURITY_CHECK', result);
+    return result;
   }
 
   // Threat detection
@@ -220,14 +217,18 @@ class SecurityModule {
   // Security status
   getSecurityStatus() {
     return {
-      encryptionActive: true,
+      encryptionActive: this.runtimeAssessment?.encryptionActive ?? false,
       algorithm: this.algorithm,
       lastScan: this.lastScan,
       auditLogSize: this.auditLog.length,
       threatsBlocked: this.threatDatabase.size,
       patchesApplied: 0,
       dependencyRemediation: 'repository-review',
-      status: 'unverified'
+      status: this.runtimeAssessment?.status ?? 'not_run',
+      scope: 'runtime_self_test',
+      assessmentStatus: 'not_run',
+      checks: this.runtimeAssessment?.checks ?? [],
+      authenticationMode: localPasswordOnly ? 'local_password_only' : 'mfa_required'
     };
   }
 
@@ -781,8 +782,9 @@ const workflowEngine = new WorkflowEngine();
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'healthy',
+  const passed = security.getSecurityStatus().status === 'runtime_checks_passed';
+  res.status(passed ? 200 : 503).json({
+    status: passed ? 'healthy' : 'degraded',
     timestamp: Date.now()
   });
 });
@@ -809,8 +811,8 @@ app.get('/api/security/status', (req, res) => {
 });
 
 app.post('/api/security/scan', async (req, res) => {
-  const results = await security.scanVulnerabilities();
-  res.json(results);
+  const results = security.scanVulnerabilities();
+  res.status(results.status === 'runtime_checks_passed' ? 200 : 503).json(results);
 });
 
 app.post('/api/security/patch', requireRole('admin'), (req, res) => res.status(409).json({ error: 'Live servers cannot modify dependencies. Use npm run security:patch in a developer checkout and review the candidate, or review Dependabot pull requests.' }));
@@ -833,10 +835,12 @@ app.get('/api/security/dashboard', async (req, res) => {
     res.json({
       overallScore: null,
       encryptionStatus: 'AES-256-GCM',
-      encryptionActive: true,
+      encryptionActive: status.encryptionActive,
       lastScanTime: security.lastScan,
       vulnerabilities: [],
-      assessmentStatus: 'not_run',
+      assessmentStatus: status.assessmentStatus,
+      runtimeStatus: status.status,
+      checks: status.checks,
       threats: threatsSummary.slice(0, 5).map(log => ({
         type: log.event,
         status: 'blocked',
@@ -869,7 +873,8 @@ app.get('/api/security/encryption-health', (req, res) => {
     keyRotationInterval: null,
     lastKeyRotation: null,
     nextKeyRotation: null,
-    status: 'unverified',
+    status: security.getSecurityStatus().encryptionActive ? 'runtime_checks_passed' : 'runtime_checks_failed',
+    scope: 'runtime_self_test',
     certificateExpiry: null
   });
 });
@@ -1112,30 +1117,23 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3001;
 
+// Check before opening a listening socket; never announce a healthy server
+// when startup encryption or session rejection checks fail.
+const startupAssessment = security.scanVulnerabilities();
+if (startupAssessment.status !== 'runtime_checks_passed') {
+  console.error('Security Status: RUNTIME CHECKS FAILED — server not started');
+  throw new Error('Startup security checks failed: ' + startupAssessment.checks.filter(check => check.status === 'fail').map(check => check.name).join(', '));
+}
 httpServer.listen(PORT, localPasswordOnly ? '127.0.0.1' : undefined, () => {
   if (localPasswordOnly) console.warn('LOCAL DEVELOPMENT ONLY: password-only sign-in enabled; MFA remains required in production.');
   console.log(`
-╔════════════════════════════════════════════════════════════════╗
-║                                                                ║
-║     ███╗   ██╗███████╗██╗  ██╗██╗   ██╗███████╗               ║
-║     ████╗  ██║██╔════╝╚██╗██╔╝██║   ██║██╔════╝               ║
-║     ██╔██╗ ██║█████╗   ╚███╔╝ ██║   ██║███████╗               ║
-║     ██║╚██╗██║██╔══╝   ██╔██╗ ██║   ██║╚════██║               ║
-║     ██║ ╚████║███████╗██╔╝ ██╗╚██████╔╝███████║               ║
-║     ╚═╝  ╚═══╝╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚══════╝               ║
-║                                                                ║
-║              🛡️  NEXUS AI PRO - SECURE SERVER  🛡️              ║
-║                                                                ║
-║     🔒 Military-Grade AES-256-GCM Encryption: ACTIVE          ║
-║     🛡️  Dependency updates: REVIEWED PRs / npm security:patch      ║
-║     📡 Server running on port ${PORT}                            ║
-║     🔐 Security Status: UNVERIFIED                                 ║
-║                                                                ║
-╚════════════════════════════════════════════════════════════════╝
+NEXUS AI PRO — Server
+🔒 AES-256-GCM: RUNTIME SELF-TEST PASSED
+🔐 Security Status: RUNTIME CHECKS PASSED${localPasswordOnly ? ' (LOCAL DEV)' : ''}
+🛡️ Authentication: ${localPasswordOnly ? 'LOCAL PASSWORD ONLY' : 'MFA REQUIRED'}
+📋 Vulnerability assessment: NOT RUN IN SERVER (npm run security:scan / CI)
+📡 Server running on port ${PORT}
   `);
-
-  // Initial security scan
-  security.scanVulnerabilities();
 });
 
 export default app;

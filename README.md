@@ -81,11 +81,17 @@ npm run build:linux   # Linux
 npm run build:all     # All platforms
 ```
 
-### iOS/macOS Native App
+### iOS App (macOS with Xcode)
 
-1. Open `nexus ai pro/nexus ai pro.xcodeproj` in Xcode
-2. Select your target device/simulator
-3. Build and run (⌘R)
+```bash
+npm ci
+npm run build
+npm run cap:add:ios   # First time only
+npm run cap:sync:ios
+npm run cap:open:ios
+```
+
+Select an iOS simulator or a correctly provisioned device in Xcode. Use the Electron instructions above for macOS desktop. For Android, see [platform readiness](PLATFORM-READINESS.md). The old `deploy.sh` native Xcode paths are legacy and are not the supported Capacitor workflow.
 
 ---
 

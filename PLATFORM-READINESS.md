@@ -53,3 +53,13 @@ Overview and Analytics now use `/api/account/metrics`, authenticated and scoped 
 
 ### CI and release configuration
 The platform workflow now checks the web, desktop, Android and iOS targets without publishing containers or running legacy duplicate deployment jobs. The separate deployment workflow requires a manual dispatch from main and the repository variable `NEXUS_RELEASE_APPROVED=true`; configure required reviewers on the production environment. This is an operator approval gate, not proof of live acceptance. The obsolete TestFlight release job was removed from the platform workflow; signing and app-store delivery remain pending. Fortify and Jscrambler preflight steps fail explicitly if required credentials are missing. Configure them in GitHub Actions secrets; neither scan is considered passed just because CI builds succeed.
+
+
+### Commercial scanner configuration
+
+In the repository's Settings → Secrets and variables → Actions, add the following repository secrets using values from your own vendor accounts. Never commit or paste the values in chat.
+
+- Fortify on Demand: `FOD_TENANT` and either `FOD_USER` + `FOD_PAT` or `FOD_CLIENT_ID` + `FOD_CLIENT_SECRET`. The workflow currently targets the Americas Fortify endpoint; configure the correct regional URL if your tenant is elsewhere.
+- Jscrambler: `JSCRAMBLER_APPLICATION_ID`, `JSCRAMBLER_ACCESS_KEY`, `JSCRAMBLER_SECRET_KEY`.
+
+After configuring these, manually run the Fortify AST Scan and Jscrambler Code Integrity workflows from the Actions tab on main. Missing credentials intentionally fail the preflight; they do not mean a scan has found a vulnerability, nor do they constitute successful protection.
